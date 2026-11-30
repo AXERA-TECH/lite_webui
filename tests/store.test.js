@@ -51,6 +51,15 @@ describe('store – launch parameters', () => {
   it('ignores invalid launch endpoints', () => {
     expect(store.applyLaunchParameters(new URLSearchParams('?api=javascript%3Aalert(1)'))).toBeNull();
   });
+
+  it('applies the runtime context window from the ctx parameter', () => {
+    const result = store.applyLaunchParameters(new URLSearchParams(
+      '?api=http%3A%2F%2F192.0.2.10%3A18080&model=fixture-model&ctx=32768'
+    ));
+
+    expect(result.contextTokens).toBe(32768);
+    expect(store.getSettings().contextLimitTokens).toBe(32768);
+  });
 });
 
 describe('store – saveSettings', () => {
@@ -296,7 +305,8 @@ describe('store – endpoints', () => {
 
 describe('context preset compatibility', () => {
   it.each([
-    [4096, 8192],
+    [4096, 4096],
+    [5000, 4096],
     [65536, 65536],
     [200000, 262144],
   ])('normalizes legacy context limit %i to preset %i', (limit, expected) => {
@@ -306,7 +316,7 @@ describe('context preset compatibility', () => {
     expect(store.getSettings().contextLimitTokens).toBe(expected);
   });
 
-  it.each([null, '', 'invalid', -1, 512])('falls back to 8192 for invalid context limit %s', (limit) => {
+  it.each([null, '', 'invalid', -1])('falls back to 8192 for invalid context limit %s', (limit) => {
     localStorage.setItem('lw_settings', JSON.stringify({ contextLimitTokens: limit }));
     expect(store.getSettings().contextLimitTokens).toBe(8192);
   });

@@ -354,7 +354,17 @@ export const store = {
       this.saveAvailableModels(baseUrl, [modelId]);
       this.setCurrentModel(baseUrl, modelId);
     }
-    return { baseUrl, modelId: modelId || null, endpointId };
+
+    // Model Manager knows the runtime's real context window; honour it so the
+    // client-side limit matches the server instead of the 8K default.
+    const contextTokens = Number(params.get('ctx') || params.get('context'));
+    if (Number.isFinite(contextTokens) && contextTokens > 0) {
+      const settings = this.getSettings();
+      settings.contextLimitTokens = normalizeContextLimitTokens(contextTokens);
+      this.saveSettings(settings);
+    }
+
+    return { baseUrl, modelId: modelId || null, endpointId, contextTokens };
   },
 
   getActiveEndpoint() {

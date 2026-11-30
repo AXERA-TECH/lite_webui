@@ -251,7 +251,7 @@ describe('context window settings', () => {
     const select = modal.el.querySelector('#settings-context-limit');
     expect(select.value).toBe('8192');
     expect([...select.options].map((option) => option.value)).toEqual([
-      '8192', '16384', '32768', '65536', '131072', '262144',
+      '4096', '8192', '16384', '32768', '65536', '131072', '262144',
     ]);
   });
 
