@@ -151,7 +151,9 @@ describe('document messages', () => {
     expect(conv.messages[1].content).toBe('文档已理解');
     expect(root.textContent).toContain('benchmark.md');
 
-    const requestBody = JSON.parse(globalThis.fetch.mock.calls[0][1].body);
+    const chatCall = globalThis.fetch.mock.calls
+      .find(([url]) => String(url).includes('/chat/completions'));
+    const requestBody = JSON.parse(chatCall[1].body);
     expect(requestBody.messages.at(-1).content).toContain('AX8860 prefill 3200 tps');
   });
 });

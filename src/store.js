@@ -20,6 +20,8 @@ const DEFAULT_SETTINGS = {
   baseUrl: 'http://127.0.0.1:8000',
   theme: 'light',
   contextLimitTokens: DEFAULT_CONTEXT_LIMIT_TOKENS,
+  // Follow the runtime's real n_ctx from /props until the user overrides it.
+  contextLimitAuto: true,
   contextResetThresholdPercent: 85,
   temperature: null,
   maxTokens: null,
@@ -324,6 +326,77 @@ export const store = {
 
   setActiveEndpointId(id) {
     localStorage.setItem(KEYS.ACTIVE_ENDPOINT, id);
+  },
+
+  applyLaunchParameters(params = new URLSearchParams(window.location.search)) {
+    const rawBaseUrl = params.get('api') || params.get('apiBaseUrl');
+    if (!rawBaseUrl) return null;
+    if (!/^https?:\/\//i.test(rawBaseUrl)) return null;
+
+    const baseUrl = normalizeBaseUrl(rawBaseUrl);
+    if (!baseUrl) return null;
+
+    const endpoints = this.getEndpoints();
+    const existing = endpoints.find(endpoint => endpoint.baseUrl === baseUrl);
+    let endpointId = existing?.id;
+    if (!existing) {
+      endpointId = uuid();
+      endpoints.push({
+        id: endpointId,
+        name: params.get('apiName') || 'Launched endpoint',
+        baseUrl,
+        apiKey: '',
+      });
+    }
+    this.saveEndpoints(endpoints);
+    this.setActiveEndpointId(endpointId);
+
+    const modelId = params.get('model');
+    if (modelId) {
+      this.saveAvailableModels(baseUrl, [modelId]);
+      this.setCurrentModel(baseUrl, modelId);
+    }
+
+    // Model Manager knows the runtime's real context window; honour it so the
+    // client-side limit matches the server instead of the 8K default.
+    const contextTokens = Number(params.get('ctx') || params.get('context'));
+    if (Number.isFinite(contextTokens) && contextTokens > 0) {
+      const settings = this.getSettings();
+      settings.contextLimitTokens = normalizeContextLimitTokens(contextTokens);
+      settings.contextLimitAuto = false;
+      this.saveSettings(settings);
+    }
+
+    return { baseUrl, modelId: modelId || null, endpointId, contextTokens };
+  },
+
+  /**
+   * Ask the runtime for its real context window. llama-server exposes it at
+   * /props -> default_generation_settings.n_ctx, which reflects the actual -c.
+   */
+  async detectServerContext(baseUrl) {
+    const base = String(baseUrl || '').replace(/\/+$/, '');
+    if (!base) return null;
+    try {
+      const response = await fetch(`${base}/props`, { cache: 'no-store' });
+      if (!response.ok) return null;
+      const payload = await response.json();
+      const nCtx = Number(payload?.default_generation_settings?.n_ctx);
+      return Number.isFinite(nCtx) && nCtx > 0 ? normalizeContextLimitTokens(nCtx) : null;
+    } catch {
+      return null;
+    }
+  },
+
+  /** Apply a detected context window unless the user pinned one manually. */
+  applyDetectedContext(nCtx) {
+    if (!Number.isFinite(nCtx) || nCtx <= 0) return false;
+    const settings = this.getSettings();
+    if (settings.contextLimitAuto === false) return false;
+    if (settings.contextLimitTokens === nCtx) return false;
+    settings.contextLimitTokens = nCtx;
+    this.saveSettings(settings);
+    return true;
   },
 
   getActiveEndpoint() {
