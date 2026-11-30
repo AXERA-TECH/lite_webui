@@ -346,3 +346,35 @@ describe('model generation profiles', () => {
     expect(store.getGenerationParameters('http://a.local', 'model').enableThinking).toBe(false);
   });
 });
+
+describe('runtime context detection', () => {
+  it('reads n_ctx from /props and normalizes it', async () => {
+    globalThis.fetch = (url, options) => {
+      globalThis.fetch.lastCall = { url, options };
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({ default_generation_settings: { n_ctx: 32768 } }),
+      });
+    };
+
+    await expect(store.detectServerContext('http://192.0.2.10:18080')).resolves.toBe(32768);
+    expect(globalThis.fetch.lastCall.url).toBe('http://192.0.2.10:18080/props');
+  });
+
+  it('returns null when /props is unavailable', async () => {
+    globalThis.fetch = () => Promise.reject(new Error('network'));
+    await expect(store.detectServerContext('http://192.0.2.10:18080')).resolves.toBeNull();
+  });
+
+  it('applies a detected context while auto mode is on', () => {
+    store.saveSettings({ contextLimitTokens: 8192, contextLimitAuto: true });
+    expect(store.applyDetectedContext(32768)).toBe(true);
+    expect(store.getSettings().contextLimitTokens).toBe(32768);
+  });
+
+  it('keeps a manually pinned context', () => {
+    store.saveSettings({ contextLimitTokens: 16384, contextLimitAuto: false });
+    expect(store.applyDetectedContext(32768)).toBe(false);
+    expect(store.getSettings().contextLimitTokens).toBe(16384);
+  });
+});

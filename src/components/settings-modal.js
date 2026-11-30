@@ -725,6 +725,7 @@ export class SettingsModal {
       baseUrl: activeEp?.baseUrl || 'http://127.0.0.1:8000',
       apiKey: activeEp?.apiKey || '',
       contextLimitTokens,
+      contextLimitAuto: false,
       contextResetThresholdPercent,
       deviceMetricsUrl,
       temperature,

@@ -47,7 +47,20 @@ export class App {
     this._loadCurrentConversation();
     this.settingsModal.render(); // pre-render (portal pattern)
     this._updateContextInfo();
+    this._detectRuntimeContext();
     this.inputBar.focus();
+  }
+
+  /**
+   * Sync the client-side context budget with the runtime's real -c.
+   * Without this the UI keeps the 8K default and auto-resets long chats even
+   * when the model was started with a much larger window.
+   */
+  async _detectRuntimeContext() {
+    const endpoint = store.getActiveEndpoint();
+    if (!endpoint) return;
+    const nCtx = await store.detectServerContext(endpoint.baseUrl);
+    if (store.applyDetectedContext(nCtx)) this._updateContextInfo();
   }
 
   // --- Session message cache helpers ---
@@ -272,6 +285,7 @@ export class App {
 
     document.addEventListener('settings:changed', () => {
       this._syncSelectedModel();
+      this._detectRuntimeContext();
     });
 
     document.addEventListener('models:changed', () => {
