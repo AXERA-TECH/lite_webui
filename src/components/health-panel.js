@@ -1,6 +1,7 @@
 import { store } from '../store.js';
 import { checkEndpointHealth } from '../api.js';
 import { icon } from '../icons.js';
+import { copyToClipboard } from '../clipboard.js';
 
 function escapeHtml(str) {
   return String(str)
@@ -672,6 +673,6 @@ export class HealthPanel {
   }
 
   async _copyDiagnostics() {
-    await navigator.clipboard?.writeText(this._diagnosticsText()).catch(() => {});
+    await copyToClipboard(this._diagnosticsText());
   }
 }

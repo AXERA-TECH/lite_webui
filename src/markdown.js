@@ -1,3 +1,4 @@
+import { copyToClipboard } from './clipboard.js';
 import { marked } from 'marked';
 import markedKatex from 'marked-katex-extension';
 import 'katex/dist/katex.min.css';
@@ -319,14 +320,9 @@ export function attachCopyButtons(container) {
       const wrapper = btn.closest('.code-block-wrapper');
       const pre = wrapper ? wrapper.querySelector('pre') : btn.nextElementSibling;
       const code = pre?.querySelector('code')?.textContent || '';
-      try {
-        await navigator.clipboard.writeText(code);
-        btn.textContent = 'Copied!';
-        setTimeout(() => { btn.textContent = 'Copy'; }, 2000);
-      } catch {
-        btn.textContent = 'Error';
-        setTimeout(() => { btn.textContent = 'Copy'; }, 2000);
-      }
+      const ok = await copyToClipboard(code);
+      btn.textContent = ok ? 'Copied!' : 'Error';
+      setTimeout(() => { btn.textContent = 'Copy'; }, 2000);
     });
   });
 }
