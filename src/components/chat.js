@@ -1,6 +1,7 @@
 import { renderMarkdown, attachCopyButtons, parseThinkStream } from '../markdown.js';
 import { formatTtft, formatTps } from '../api.js';
 import { icon } from '../icons.js';
+import { copyToClipboard } from '../clipboard.js';
 
 const MAX_VISIBLE = 50;
 
@@ -292,7 +293,7 @@ export class Chat {
             seedBadge.textContent = `seed: ${msg.generatedSeed}`;
             seedBadge.style.cursor = 'pointer';
             seedBadge.addEventListener('click', () => {
-              navigator.clipboard?.writeText(String(msg.generatedSeed)).catch(() => {});
+              copyToClipboard(String(msg.generatedSeed));
             });
             dlRow.appendChild(seedBadge);
           }
@@ -872,7 +873,7 @@ export class Chat {
         seedBadge.title = 'Seed used for generation — click to copy';
         seedBadge.textContent = `seed: ${msg.generatedSeed}`;
         seedBadge.addEventListener('click', () => {
-          navigator.clipboard?.writeText(String(msg.generatedSeed)).catch(() => {});
+          copyToClipboard(String(msg.generatedSeed));
         });
         actionRow.appendChild(seedBadge);
       }
