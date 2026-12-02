@@ -1,0 +1,63 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish release package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          # Vitest 4 resolves a nested Vite 8 dependency. Node 24's bundled npm
+          # installs the lockfile consistently; Node 22's npm 10 fails npm ci.
+          node-version: "24"
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          version="$(cat VERSION)"
+          tag="${GITHUB_REF_NAME}"
+          if [ "v${version}" != "${tag}" ]; then
+            echo "::error::tag ${tag} does not match VERSION ${version}"
+            exit 1
+          fi
+          tar -czf "lite-webui-${version}.tar.gz" -C dist .
+          cd dist
+          sha256sum "../lite-webui-${version}.tar.gz" > "../lite-webui-${version}.tar.gz.sha256"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          version="$(cat VERSION)"
+          asset="lite-webui-${version}.tar.gz"
+          checksum="${asset}.sha256"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+          gh release create "$tag" "$asset" "$checksum" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Lite WebUI ${version}" \
+            --generate-notes
