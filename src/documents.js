@@ -1,3 +1,5 @@
+import { estimateTextTokens } from './api.js';
+
 export const DOCUMENT_FILE_SIZE_LIMIT_MB = 50;
 
 const TEXT_EXTENSIONS = new Set([
@@ -201,6 +203,29 @@ export async function extractDocumentText(file, { maxChars = 24000 } = {}) {
     sizeBytes: file.size || 0,
     mimeType: file.type || '',
   };
+}
+
+/**
+ * Cut extracted text so the document alone stays inside `tokenBudget`.
+ *
+ * The char limit only bounds extraction memory; the real constraint is the
+ * model context, which is measured in tokens. A 24000-char cap silently
+ * turned 64K/128K/250K long-context tests into ~6K-token prompts.
+ */
+export function fitDocumentToTokens(document, tokenBudget) {
+  const text = String(document?.text || '');
+  const budget = Math.max(0, Math.floor(Number(tokenBudget) || 0));
+  if (!text || estimateTextTokens(text) <= budget) return document;
+  if (budget === 0) return { ...document, text: '', truncated: true };
+
+  let low = 0;
+  let high = text.length;
+  while (low < high) {
+    const middle = Math.floor((low + high + 1) / 2);
+    if (estimateTextTokens(text.slice(0, middle)) <= budget) low = middle;
+    else high = middle - 1;
+  }
+  return { ...document, text: text.slice(0, low).trimEnd(), truncated: true };
 }
 
 export function formatDocumentForModel(instruction, document) {

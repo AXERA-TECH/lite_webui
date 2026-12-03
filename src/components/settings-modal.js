@@ -127,12 +127,13 @@ export class SettingsModal {
             <section class="border-t border-[var(--c-bd)] pt-6">
               <h3 class="text-[11px] font-semibold text-[var(--c-tx3)] uppercase tracking-widest mb-3">Document Input</h3>
               <label class="block text-xs text-[var(--c-tx3)] mb-1.5" for="settings-document-max-chars">Maximum extracted characters</label>
-              <input id="settings-document-max-chars" type="number" min="1000" max="200000" step="1000"
+              <input id="settings-document-max-chars" type="number" min="0" max="2000000" step="1000"
                 class="w-full bg-[var(--c-sf)] border border-[var(--c-bd)] rounded-lg px-3 py-2 text-sm text-[var(--c-tx)] placeholder-[var(--c-txph)] focus:outline-none focus:border-[var(--c-bd-hi)] transition-colors"
-                placeholder="24000" />
+                placeholder="0" />
               <p class="mt-1 text-xs text-[var(--c-tx3)]">
-                TXT / Markdown / CSV / JSON are read directly. PDF, DOCX, and XLSX are parsed in the browser.
-                Larger documents are truncated to protect the model context.
+                <b>0 = auto</b> (recommended): the limit follows the model context window, so long-context
+                tests are not silently cut to a few thousand tokens. Set a number (1000–2000000) to pin it.
+                TXT / Markdown / CSV / JSON are read directly; PDF, DOCX, and XLSX are parsed in the browser.
               </p>
             </section>
             <!-- Generation Parameters -->
@@ -468,7 +469,7 @@ export class SettingsModal {
     this.el.querySelector('#settings-stream-tts').checked = settings.streamTTS !== false;
     this.el.querySelector('#settings-video-frames').value = settings.videoFrames ?? 8;
     this.el.querySelector('#settings-video-frame-side').value = settings.videoFrameMaxSide ?? 448;
-    this.el.querySelector('#settings-document-max-chars').value = settings.documentMaxChars ?? 24000;
+    this.el.querySelector('#settings-document-max-chars').value = settings.documentMaxChars ?? 0;
     this._updateVideoTokenHint();
 
     this._renderEndpointCards(false);
@@ -714,7 +715,7 @@ export class SettingsModal {
       ? Math.min(1024, Math.round(rawFrameSide)) : 448;
     const rawDocumentMaxChars = Number(this.el.querySelector('#settings-document-max-chars').value);
     const documentMaxChars = Number.isFinite(rawDocumentMaxChars) && rawDocumentMaxChars >= 1000
-      ? Math.min(200000, Math.round(rawDocumentMaxChars)) : 24000;
+      ? Math.min(2000000, Math.round(rawDocumentMaxChars)) : 0;
 
     const endpoints = this._readEndpointCards();
     store.saveEndpoints(endpoints);

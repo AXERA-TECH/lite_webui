@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   estimateMessageTokens,
+  estimateTextTokens,
   formatMessagesForApi,
 } from '../src/api.js';
-import { extractDocumentText, formatDocumentForModel, isDocumentFile } from '../src/documents.js';
+import { extractDocumentText, fitDocumentToTokens, formatDocumentForModel, isDocumentFile } from '../src/documents.js';
 import { InputBar } from '../src/components/input-bar.js';
 import { App } from '../src/components/app.js';
 import { HealthPanel } from '../src/components/health-panel.js';
@@ -182,5 +183,36 @@ describe('service health panel', () => {
     expect(panel.panelEl.textContent).toContain('model-a');
     expect(panel.panelEl.textContent).toContain('Offline / request failed');
     expect(panel.panelEl.querySelector('#health-summary').textContent).toBe('1/2 endpoints online');
+  });
+});
+
+describe('fitDocumentToTokens', () => {
+  it('keeps a document that already fits', () => {
+    const document = { name: 'a.txt', text: 'hello world', truncated: false };
+    expect(fitDocumentToTokens(document, 100)).toBe(document);
+  });
+
+  it('cuts an ASCII document to the token budget', () => {
+    const document = { name: 'a.txt', text: 'a'.repeat(4000), truncated: false };
+    const fitted = fitDocumentToTokens(document, 100);
+
+    expect(fitted.truncated).toBe(true);
+    expect(fitted.text.length).toBeLessThanOrEqual(400);
+    expect(estimateTextTokens(fitted.text)).toBeLessThanOrEqual(100);
+  });
+
+  it('counts CJK as one token per character', () => {
+    const document = { name: 'a.txt', text: '中'.repeat(1000), truncated: false };
+    const fitted = fitDocumentToTokens(document, 200);
+
+    expect(fitted.truncated).toBe(true);
+    expect(fitted.text.length).toBeLessThanOrEqual(200);
+    expect(estimateTextTokens(fitted.text)).toBeLessThanOrEqual(200);
+  });
+
+  it('returns empty text for a zero budget', () => {
+    const fitted = fitDocumentToTokens({ name: 'a.txt', text: 'hello' }, 0);
+    expect(fitted.text).toBe('');
+    expect(fitted.truncated).toBe(true);
   });
 });

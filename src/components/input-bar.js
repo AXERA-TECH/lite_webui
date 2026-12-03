@@ -11,7 +11,7 @@ import {
 import {
   DOCUMENT_FILE_SIZE_LIMIT_MB,
   documentAccept,
-  extractDocumentText,
+  extractDocumentText, fitDocumentToTokens,
   isDocumentFile,
 } from '../documents.js';
 import { icon } from '../icons.js';
@@ -643,23 +643,35 @@ export class InputBar {
     this._showDocumentStatus('Extracting text…');
 
     try {
-      const extracted = await extractDocumentText(file, {
-        maxChars: store.getSettings().documentMaxChars,
+      const settings = store.getSettings();
+      const contextConfig = resolveContextConfig(settings, this._currentModel);
+      // A manual limit (>= 1000) keeps the old char-based behaviour; 0 means
+      // "auto": extract a generous amount, then cut by the real token budget
+      // so the document fits the model context regardless of language.
+      const manualMaxChars = Number(settings.documentMaxChars) || 0;
+      const limitIsManual = manualMaxChars >= 1000;
+      let extracted = await extractDocumentText(file, {
+        maxChars: limitIsManual ? manualMaxChars : 2000000,
       });
+      const fitted = limitIsManual
+        ? extracted
+        : fitDocumentToTokens(extracted, Math.max(1000, contextConfig.maxTokens - 2048));
+      extracted = fitted;
       if (this._documentToken !== token) return;
       this._pendingDocument = { file, status: 'ready', error: '', extracted };
       const tokenCount = estimateTextTokens(extracted.text);
       const tokens = formatCompactTokenCount(tokenCount);
-      const contextConfig = resolveContextConfig(store.getSettings(), this._currentModel);
       const contextPercent = (tokenCount / contextConfig.maxTokens) * 100;
       const warningPercent = (contextConfig.warnTokens / contextConfig.maxTokens) * 100;
       const level = contextPercent > 100
         ? 'danger'
-        : contextPercent >= warningPercent
+        : (contextPercent >= warningPercent || extracted.truncated)
           ? 'warning'
           : 'success';
       this._showDocumentStatus(
-        `${extracted.text.length.toLocaleString()} chars · ≈${tokens} tokens · ${contextPercent.toFixed(0)}% ctx${extracted.truncated ? ' · truncated' : ''}${extracted.pages ? ` · ${extracted.pages} pages` : ''}`,
+        `${extracted.text.length.toLocaleString()} chars · ≈${tokens} tokens · ${contextPercent.toFixed(0)}% ctx`
+        + `${extracted.truncated ? ' · ⚠ truncated to fit the context window' : ''}`
+        + `${extracted.pages ? ` · ${extracted.pages} pages` : ''}`,
         level,
       );
     } catch (err) {

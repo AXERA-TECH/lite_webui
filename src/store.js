@@ -30,7 +30,8 @@ const DEFAULT_SETTINGS = {
   // Multimodal video: the browser samples N stills and sends them as images
   videoFrames: 8,
   videoFrameMaxSide: 448,
-  documentMaxChars: 24000,
+  // 0 = auto: sized from the model context window.
+  documentMaxChars: 0,
   // Stop streaming automatically when the model falls into a repetition loop
   autoStopRepetition: true,
   // VoxCPM2-style raw PCM streaming. Non-streaming WAV remains the fallback.
@@ -128,8 +129,8 @@ function normalizeSettings(settings = {}) {
 
   const documentMaxChars = Number(merged.documentMaxChars);
   merged.documentMaxChars = Number.isFinite(documentMaxChars) && documentMaxChars >= 1000
-    ? Math.min(200000, Math.round(documentMaxChars))
-    : DEFAULT_SETTINGS.documentMaxChars;
+    ? Math.min(2000000, Math.round(documentMaxChars))
+    : 0;
 
   return merged;
 }
