@@ -33,4 +33,22 @@ describe('generation parameter validation and serialization', () => {
   it('parses stop lines without changing significant surrounding whitespace', () => {
     expect(parseStopSequences('  END  \r\n\r\n   \r\nSTOP')).toEqual(['  END  ', 'STOP']);
   });
+
+  it('maps thinking mode and reasoning effort, with the quick toggle winning over enableThinking', () => {
+    expect(buildGenerationRequestParameters({ thinkingMode: 'auto', reasoningEffort: 'default' })).toEqual({});
+    expect(buildGenerationRequestParameters({ thinkingMode: 'on' }))
+      .toEqual({ chat_template_kwargs: { enable_thinking: true } });
+    expect(buildGenerationRequestParameters({ thinkingMode: 'off' }))
+      .toEqual({ chat_template_kwargs: { enable_thinking: false } });
+    expect(buildGenerationRequestParameters({ enableThinking: true, thinkingMode: 'off' }))
+      .toEqual({ chat_template_kwargs: { enable_thinking: false } });
+    expect(buildGenerationRequestParameters({ reasoningEffort: 'low' }))
+      .toEqual({ reasoning_effort: 'low' });
+  });
+
+  it('rejects unknown thinking modes and effort levels', () => {
+    const { values, errors } = validateGenerationParameters({ thinkingMode: 'loud', reasoningEffort: 'medium2' });
+    expect(values).toEqual({});
+    expect(Object.keys(errors).sort()).toEqual(['reasoningEffort', 'thinkingMode']);
+  });
 });

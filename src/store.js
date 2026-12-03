@@ -1,4 +1,8 @@
-import { sanitizeGenerationParameters } from './generation-parameters.js';
+import {
+  normalizeReasoningEffort,
+  normalizeThinkingMode,
+  sanitizeGenerationParameters,
+} from './generation-parameters.js';
 import { DEFAULT_CONTEXT_LIMIT_TOKENS, normalizeContextLimitTokens } from './context.js';
 
 // LocalStorage keys
@@ -36,9 +40,15 @@ const DEFAULT_SETTINGS = {
   autoStopRepetition: true,
   // VoxCPM2-style raw PCM streaming. Non-streaming WAV remains the fallback.
   streamTTS: true,
+  // Thinking controls: 'auto' sends nothing and keeps the server default.
+  thinkingMode: 'auto',
+  reasoningEffort: 'default',
   // Optional read-only AX8860 aggregator, e.g. http://192.0.2.20:8888/api/all
   deviceMetricsUrl: '',
 };
+
+// /props capability lookups are per endpoint and stable for a server session.
+const effortSupportCache = new Map();
 
 const DEFAULT_PROMPTS = [
   {
@@ -120,6 +130,8 @@ function normalizeSettings(settings = {}) {
 
   merged.autoStopRepetition = merged.autoStopRepetition !== false;
   merged.streamTTS = merged.streamTTS !== false;
+  merged.thinkingMode = normalizeThinkingMode(merged.thinkingMode);
+  merged.reasoningEffort = normalizeReasoningEffort(merged.reasoningEffort);
   merged.deviceMetricsUrl = normalizeDeviceMetricsUrl(merged.deviceMetricsUrl);
 
   const videoFrameMaxSide = Number(merged.videoFrameMaxSide);
@@ -223,6 +235,25 @@ export const store = {
 
   saveSettings(settings) {
     save(KEYS.SETTINGS, normalizeSettings(settings));
+  },
+
+  getThinkingParameters() {
+    const { thinkingMode, reasoningEffort } = this.getSettings();
+    return { thinkingMode, reasoningEffort };
+  },
+
+  setThinkingMode(mode) {
+    const settings = this.getSettings();
+    settings.thinkingMode = normalizeThinkingMode(mode);
+    this.saveSettings(settings);
+    return settings.thinkingMode;
+  },
+
+  setReasoningEffort(level) {
+    const settings = this.getSettings();
+    settings.reasoningEffort = normalizeReasoningEffort(level);
+    this.saveSettings(settings);
+    return settings.reasoningEffort;
   },
 
   getConversations() {
@@ -387,6 +418,30 @@ export const store = {
     } catch {
       return null;
     }
+  },
+
+  /** Whether the server's chat template understands reasoning_effort (null = unknown). */
+  async detectReasoningEffortSupport(baseUrl, modelId = '') {
+    const base = String(baseUrl || '').replace(/\/+$/, '');
+    if (!base) return null;
+    // Router-mode servers expose per-model caps, so keep the model in the key.
+    const cacheKey = `${base}|${modelId || ''}`;
+    if (effortSupportCache.has(cacheKey)) return effortSupportCache.get(cacheKey);
+    let supported = null;
+    try {
+      const response = await fetch(`${base}/props`, { cache: 'no-store' });
+      if (response.ok) {
+        const payload = await response.json();
+        const caps = payload?.chat_template_caps;
+        if (caps && typeof caps === 'object' && 'supports_reasoning_effort' in caps) {
+          supported = caps.supports_reasoning_effort === true;
+        }
+      }
+    } catch {
+      supported = null;
+    }
+    effortSupportCache.set(cacheKey, supported);
+    return supported;
   },
 
   /** Apply a detected context window unless the user pinned one manually. */

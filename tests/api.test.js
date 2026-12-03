@@ -609,4 +609,21 @@ describe('chat generation request whitelist', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('sends enable_thinking and reasoning_effort only when explicitly set', async () => {
+    const bodies = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url, options) => {
+      bodies.push(JSON.parse(options.body));
+      return { ok: true, body: { getReader: () => ({ read: async () => ({ done: true }) }) } };
+    }));
+    try {
+      for await (const _ of streamCompletion('http://fixture', '', 'm', [], { thinkingMode: 'on', reasoningEffort: 'low' })) {}
+      for await (const _ of streamCompletion('http://fixture', '', 'm', [], { thinkingMode: 'auto', reasoningEffort: 'default' })) {}
+      expect(bodies[0]).toMatchObject({ chat_template_kwargs: { enable_thinking: true }, reasoning_effort: 'low' });
+      expect(bodies[1]).not.toHaveProperty('chat_template_kwargs');
+      expect(bodies[1]).not.toHaveProperty('reasoning_effort');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

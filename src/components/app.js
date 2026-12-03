@@ -551,6 +551,7 @@ export class App {
         signal,
         onMetrics: (m) => { metrics = m; },
         ...store.getGenerationParameters(cfg.baseUrl, model),
+        ...store.getThinkingParameters(),
         idleTimeoutMs: 60000,
         retries: 2,
       })) {
@@ -1231,6 +1232,7 @@ export class App {
         signal,
         onMetrics: (m) => { metrics = m; },
         ...store.getGenerationParameters(cfg.baseUrl, model),
+        ...store.getThinkingParameters(),
         idleTimeoutMs: 60000,
         retries: 2,
       })) {

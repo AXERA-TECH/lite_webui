@@ -1,4 +1,13 @@
 // Optional chat parameters. Missing values always preserve backend defaults.
+// Thinking controls are global (settings), not part of the per-model parameter
+// panel, but they travel through the same sanitizer so every request path
+// (chat, regenerate, audio follow-up) picks them up consistently.
+export const THINKING_MODES = ['auto', 'on', 'off'];
+// The shipped AXERA templates either ignore reasoning_effort (Qwen3.5/3.6) or
+// accept exactly low/medium/xhigh (Qwen3.8). Other levels make the template
+// raise, so they are deliberately not offered.
+export const REASONING_EFFORT_LEVELS = ['default', 'low', 'medium', 'xhigh'];
+
 export const GENERATION_PARAMETER_FIELDS = [
   { key: 'temperature', label: 'Temperature', min: 0, max: 2, step: 'any' },
   { key: 'topP', label: 'Top P', min: 0, max: 1, step: 'any' },
@@ -11,7 +20,17 @@ export const GENERATION_PARAMETER_FIELDS = [
   { key: 'frequencyPenalty', label: 'Frequency Penalty', min: -2, max: 2, step: 'any' },
   { key: 'stop', label: 'Stop sequences', type: 'stop' },
   { key: 'enableThinking', label: 'Enable thinking', type: 'boolean' },
+  { key: 'thinkingMode', label: 'Thinking mode', type: 'thinkingMode' },
+  { key: 'reasoningEffort', label: 'Reasoning effort', type: 'reasoningEffort' },
 ];
+
+export function normalizeThinkingMode(value) {
+  return THINKING_MODES.includes(value) ? value : 'auto';
+}
+
+export function normalizeReasoningEffort(value) {
+  return REASONING_EFFORT_LEVELS.includes(value) ? value : 'default';
+}
 
 export function parseStopSequences(text) {
   return String(text ?? '').replace(/\r\n?/g, '\n').split('\n').filter(line => line.trim());
@@ -26,6 +45,19 @@ export function validateGenerationParameters(raw = {}) {
     if (field.type === 'boolean') {
       if (typeof value === 'boolean') values[field.key] = value;
       else errors[field.key] = 'Choose server default, enabled, or disabled.';
+      continue;
+    }
+    if (field.type === 'thinkingMode') {
+      if (THINKING_MODES.includes(value)) {
+        // "auto" means "do not send anything", so drop it from the payload.
+        if (value !== 'auto') values[field.key] = value;
+      } else errors[field.key] = 'Choose server default, on, or off.';
+      continue;
+    }
+    if (field.type === 'reasoningEffort') {
+      if (REASONING_EFFORT_LEVELS.includes(value)) {
+        if (value !== 'default') values[field.key] = value;
+      } else errors[field.key] = 'Choose a reasoning effort level.';
       continue;
     }
     if (field.type === 'stop') {
@@ -64,6 +96,17 @@ export function buildGenerationRequestParameters(raw) {
   }
   if (Object.hasOwn(values, 'enableThinking')) {
     request.chat_template_kwargs = { enable_thinking: values.enableThinking };
+  }
+  // The quick thinking toggle is the most explicit user action, so it wins over
+  // a per-model enableThinking default.
+  if (values.thinkingMode === 'on' || values.thinkingMode === 'off') {
+    request.chat_template_kwargs = {
+      ...(request.chat_template_kwargs || {}),
+      enable_thinking: values.thinkingMode === 'on',
+    };
+  }
+  if (values.reasoningEffort) {
+    request.reasoning_effort = values.reasoningEffort;
   }
   return request;
 }

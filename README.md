@@ -295,6 +295,20 @@ requires backend support for `chat_template_kwargs.enable_thinking`; it controls
 generation rather than how existing responses are displayed. System Prompt and
 Auto-stop on repetition remain global.
 
+### 5. Thinking mode and effort
+
+The **brain button** in the input toolbar opens a quick Thinking panel:
+
+- **Mode** — `Auto` (send nothing, keep the server default), `On`, or `Off`.
+  It is sent as `chat_template_kwargs.enable_thinking` and overrides the
+  per-model Enable Thinking default while not set to Auto.
+- **Effort** — `default`, `low`, `medium`, or `xhigh`, sent as
+  `reasoning_effort`. The control is disabled automatically when the model's
+  chat template does not support it (read from `/props`).
+
+Both values are saved with the other settings and apply to every chat request,
+including regeneration and audio follow-ups.
+
 ## Everyday interface guide
 
 | Button or control | Purpose |
@@ -302,6 +316,7 @@ Auto-stop on repetition remain global.
 | Model picker | Select endpoint and model |
 | Activity button | Open Service Health and optional AX8860 device metrics |
 | Sparkle button | Open Prompt Library |
+| Brain button | Open Thinking mode / reasoning effort |
 | Paperclip button | Attach a document |
 | Image button | Attach an image/video, or record audio when the model is audio-capable |
 | Draw button | Switch to image generation mode |

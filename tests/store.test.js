@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { normalizeBaseUrl, store } from '../src/store.js';
 
 describe('store – default settings', () => {
@@ -344,6 +344,52 @@ describe('model generation profiles', () => {
     expect(store.getModelGenerationConfig('http://a.local', 'model').parameters.enableThinking).toBe(false);
     store.saveModelGenerationConfig('http://a.local', 'model', { enabled: true });
     expect(store.getGenerationParameters('http://a.local', 'model').enableThinking).toBe(false);
+  });
+});
+
+describe('thinking settings', () => {
+  it('defaults to the server default', () => {
+    expect(store.getThinkingParameters()).toEqual({ thinkingMode: 'auto', reasoningEffort: 'default' });
+  });
+
+  it('normalizes invalid persisted values', () => {
+    store.saveSettings({ thinkingMode: 'on', reasoningEffort: 'low' });
+    expect(store.getThinkingParameters()).toEqual({ thinkingMode: 'on', reasoningEffort: 'low' });
+    store.saveSettings({ thinkingMode: 'loud', reasoningEffort: 'huge' });
+    expect(store.getThinkingParameters()).toEqual({ thinkingMode: 'auto', reasoningEffort: 'default' });
+  });
+
+  it('saves mode and effort independently of other settings', () => {
+    store.saveSettings({ temperature: 0.3, systemPrompt: 'keep me' });
+    expect(store.setThinkingMode('off')).toBe('off');
+    expect(store.setReasoningEffort('xhigh')).toBe('xhigh');
+    expect(store.getThinkingParameters()).toEqual({ thinkingMode: 'off', reasoningEffort: 'xhigh' });
+    expect(store.getSettings()).toMatchObject({ temperature: 0.3, systemPrompt: 'keep me' });
+    expect(store.setThinkingMode('bogus')).toBe('auto');
+    expect(store.setReasoningEffort('bogus')).toBe('default');
+    expect(store.getThinkingParameters()).toEqual({ thinkingMode: 'auto', reasoningEffort: 'default' });
+  });
+});
+
+describe('reasoning effort capability detection', () => {
+  it('reads supports_reasoning_effort from /props and caches the result', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ chat_template_caps: { supports_reasoning_effort: false } }),
+    })));
+    await expect(store.detectReasoningEffortSupport('http://effort-a.local')).resolves.toBe(false);
+    await expect(store.detectReasoningEffortSupport('http://effort-a.local')).resolves.toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ chat_template_caps: { supports_reasoning_effort: true } }),
+    })));
+    await expect(store.detectReasoningEffortSupport('http://effort-b.local')).resolves.toBe(true);
+
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false })));
+    await expect(store.detectReasoningEffortSupport('http://effort-c.local')).resolves.toBe(null);
+    vi.unstubAllGlobals();
   });
 });
 

@@ -906,3 +906,91 @@ describe('InputBar – media replacement failures', () => {
     expect(bar.el.querySelector('#send-btn').disabled).toBe(false);
   });
 });
+
+// ─── Thinking controls ────────────────────────────────────────────────────────
+
+describe('InputBar – thinking controls', () => {
+  it('renders the thinking panel hidden and toggles it from the toolbar button', () => {
+    const bar = makeBar();
+    const panel = bar.el.querySelector('#thinking-panel');
+    const button = bar.el.querySelector('#thinking-btn');
+    expect(panel.classList.contains('hidden')).toBe(true);
+    button.click();
+    expect(panel.classList.contains('flex')).toBe(true);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    bar.el.querySelector('#close-thinking-btn').click();
+    expect(panel.classList.contains('hidden')).toBe(true);
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('persists mode and effort and marks the toolbar button active', () => {
+    const bar = makeBar();
+    bar.el.querySelector('#thinking-btn').click();
+    bar.el.querySelector('[data-thinking-mode="off"]').click();
+    expect(store.getThinkingParameters().thinkingMode).toBe('off');
+    expect(bar.el.querySelector('[data-thinking-mode="off"]').getAttribute('aria-pressed')).toBe('true');
+    expect(bar.el.querySelector('[data-thinking-mode="on"]').getAttribute('aria-pressed')).toBe('false');
+    expect(bar.el.querySelector('#thinking-btn').className).toContain('text-violet-500');
+
+    const effort = bar.el.querySelector('#thinking-effort');
+    effort.value = 'xhigh';
+    effort.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(store.getThinkingParameters().reasoningEffort).toBe('xhigh');
+    expect(bar.el.querySelector('#thinking-btn').title).toContain('effort xhigh');
+
+    // Back to auto while an effort is still selected keeps the button active.
+    bar.el.querySelector('[data-thinking-mode="auto"]').click();
+    expect(store.getThinkingParameters().thinkingMode).toBe('auto');
+    expect(bar.el.querySelector('#thinking-btn').className).toContain('text-violet-500');
+    effort.value = 'default';
+    effort.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(bar.el.querySelector('#thinking-btn').className).not.toContain('text-violet-500');
+  });
+
+  it('keeps the thinking and prompt panels mutually exclusive', () => {
+    const bar = makeBar();
+    bar.el.querySelector('#thinking-btn').click();
+    expect(bar.el.querySelector('#thinking-panel').classList.contains('flex')).toBe(true);
+    bar.el.querySelector('#prompt-btn').click();
+    expect(bar.el.querySelector('#thinking-panel').classList.contains('hidden')).toBe(true);
+    expect(bar.el.querySelector('#prompt-panel').classList.contains('flex')).toBe(true);
+    bar.el.querySelector('#thinking-btn').click();
+    expect(bar.el.querySelector('#prompt-panel').classList.contains('hidden')).toBe(true);
+    expect(bar.el.querySelector('#thinking-panel').classList.contains('flex')).toBe(true);
+  });
+});
+
+describe('InputBar – reasoning effort support', () => {
+  it('disables effort when the chat template does not support it', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ chat_template_caps: { supports_reasoning_effort: false } }),
+    })));
+    try {
+      const bar = makeBar();
+      bar.setModel('m');
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(bar.el.querySelector('#thinking-effort').disabled).toBe(true);
+      expect(bar.el.querySelector('#thinking-effort-hint').classList.contains('hidden')).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps effort enabled when the template supports it', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ chat_template_caps: { supports_reasoning_effort: true } }),
+    })));
+    try {
+      store.saveSettings({ baseUrl: 'http://effort-supported.local' });
+      const bar = makeBar();
+      bar.setModel('m');
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(bar.el.querySelector('#thinking-effort').disabled).toBe(false);
+      expect(bar.el.querySelector('#thinking-effort-hint').classList.contains('hidden')).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

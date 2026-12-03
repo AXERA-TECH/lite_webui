@@ -17,6 +17,7 @@ import {
 import { icon } from '../icons.js';
 import { DEFAULT_CONTEXT_LIMIT_TOKENS, resolveContextConfig } from '../context.js';
 import { MicrophoneRecorder } from '../audio.js';
+import { REASONING_EFFORT_LEVELS, THINKING_MODES } from '../generation-parameters.js';
 
 const VIDEO_SIZE_LIMIT_MB = 50;
 // Video is sent as N still frames (the AX8860 vision backend cannot encode merged video frames).
@@ -28,6 +29,24 @@ const DEFAULT_VIDEO_FRAME_MAX_SIDE = 448;
 // an 864-pixel square stays below the patch ceiling (54 * 54 = 2916).
 const MAX_VISION_IMAGE_SIDE = 864;
 const VISION_IMAGE_ALIGNMENT = 32;
+const THINKING_BUTTON_BASE = 'flex items-center justify-center w-8 h-8 rounded-lg transition-all';
+const THINKING_BUTTON_ACTIVE = 'text-violet-500 dark:text-violet-400 bg-violet-100 dark:bg-violet-900/30';
+const THINKING_BUTTON_IDLE = 'text-[var(--c-tx3)] hover:text-[var(--c-tx2)] hover:bg-[var(--c-hi)]';
+const THINKING_SEGMENT_BASE = 'rounded-md border px-2.5 py-1 text-[11px] transition-colors';
+const THINKING_SEGMENT_ON = 'border-violet-300 dark:border-violet-700 bg-violet-100 dark:bg-violet-900/30 text-violet-600 dark:text-violet-300';
+const THINKING_SEGMENT_OFF = 'border-[var(--c-bd)] bg-[var(--c-card)] text-[var(--c-tx3)] hover:text-[var(--c-tx2)] hover:bg-[var(--c-hi)]';
+
+const REASONING_EFFORT_LABELS = {
+  default: 'Server default',
+  low: 'Low',
+  medium: 'Medium',
+  xhigh: 'Extra high (max thinking)',
+};
+
+function thinkingTitle(mode, effort) {
+  const modeLabel = mode === 'auto' ? 'Auto (server default)' : mode === 'on' ? 'On' : 'Off';
+  return `Thinking mode: ${modeLabel}${effort !== 'default' ? ` · effort ${effort}` : ''}`;
+}
 
 function escapeHtml(str) {
   return String(str)
@@ -56,6 +75,9 @@ export class InputBar {
     this._drawMode = false;
     this._ttsMode = false;
     this._promptOpen = false;
+    this._thinkingOpen = false;
+    this._effortSupported = null;
+    this._effortSupportToken = 0;
     this._recorder = null;
     this._lastRecordingDuration = 0;
     this._attachmentReadToken = 0;
@@ -96,6 +118,8 @@ export class InputBar {
       : this._ttsMode
         ? 'Enter text to speak…'
         : 'Type a message…';
+    const { thinkingMode, reasoningEffort } = store.getThinkingParameters();
+    const thinkingActive = thinkingMode !== 'auto' || reasoningEffort !== 'default';
     const inputBoxClass = this._drawMode
       ? 'border-violet-400 dark:border-violet-500'
       : this._ttsMode
@@ -189,6 +213,40 @@ export class InputBar {
             </div>
           </div>
 
+          <div id="thinking-panel" class="${this._thinkingOpen ? 'flex' : 'hidden'} flex-col gap-2 border-b border-[var(--c-bd)] bg-[var(--c-ho)] px-3 py-3" role="group" aria-label="Thinking settings">
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-[11px] font-semibold uppercase tracking-wide text-[var(--c-tx3)]">Thinking</div>
+              <button id="close-thinking-btn" type="button"
+                class="rounded-md p-1 text-[var(--c-tx3)] transition-colors hover:bg-[var(--c-hi)] hover:text-[var(--c-tx2)]"
+                aria-label="Close thinking settings">
+                ${icon('x')}
+              </button>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="w-12 shrink-0 text-[11px] text-[var(--c-tx3)]">Mode</span>
+              <div class="flex gap-1" role="group" aria-label="Thinking mode">
+                ${THINKING_MODES.map(mode => `<button type="button" data-thinking-mode="${mode}"
+                  class="${THINKING_SEGMENT_BASE} ${thinkingMode === mode ? THINKING_SEGMENT_ON : THINKING_SEGMENT_OFF}"
+                  aria-pressed="${thinkingMode === mode}">${mode === 'auto' ? 'Auto' : mode === 'on' ? 'On' : 'Off'}</button>`).join('')}
+              </div>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="w-12 shrink-0 text-[11px] text-[var(--c-tx3)]">Effort</span>
+              <select id="thinking-effort"
+                class="min-w-0 flex-1 rounded-lg border border-[var(--c-bd)] bg-[var(--c-card)] px-2 py-1 text-[11px] text-[var(--c-tx2)] focus:border-[var(--c-bd-hi)] focus:outline-none"
+                aria-label="Reasoning effort">
+                ${REASONING_EFFORT_LEVELS.map(level => `<option value="${level}" ${reasoningEffort === level ? 'selected' : ''}>${REASONING_EFFORT_LABELS[level]}</option>`).join('')}
+              </select>
+            </div>
+            <p id="thinking-effort-hint" class="hidden text-[10px] leading-4 text-amber-600 dark:text-amber-400">
+              This model's chat template does not support reasoning_effort — the level is ignored.
+            </p>
+            <p class="text-[10px] leading-4 text-[var(--c-tx3)]">
+              Sent with every request as enable_thinking / reasoning_effort. Auto keeps the server default,
+              so per-model parameters still apply.
+            </p>
+          </div>
+
           <div id="attachment-status" role="status" aria-live="polite"
             class="hidden mx-3 mt-2 px-2 py-1 rounded-md border border-[var(--c-bd)] text-[11px] text-[var(--c-tx3)]"></div>
 
@@ -247,6 +305,13 @@ export class InputBar {
                 title="Prompt Library">
                 ${icon('sparkle')}
               </button>
+              <button id="thinking-btn" type="button"
+                class="${THINKING_BUTTON_BASE} ${thinkingActive ? THINKING_BUTTON_ACTIVE : THINKING_BUTTON_IDLE}"
+                aria-label="Thinking mode"
+                aria-expanded="${this._thinkingOpen}"
+                title="${escapeHtml(thinkingTitle(thinkingMode, reasoningEffort))}">
+                ${icon('brain')}
+              </button>
               <button id="document-upload-btn" type="button"
                 class="flex items-center justify-center w-8 h-8 rounded-lg transition-all text-[var(--c-tx3)] hover:text-[var(--c-tx2)] hover:bg-[var(--c-hi)]"
                 aria-label="Attach document"
@@ -293,6 +358,7 @@ export class InputBar {
     const drawBtn = this.el.querySelector('#draw-mode-btn');
     const ttsBtn = this.el.querySelector('#tts-mode-btn');
     const promptBtn = this.el.querySelector('#prompt-btn');
+    const thinkingBtn = this.el.querySelector('#thinking-btn');
     const documentBtn = this.el.querySelector('#document-upload-btn');
     const fileInput = this.el.querySelector('#media-file-input');
     const audioInput = this.el.querySelector('#audio-file-input');
@@ -370,6 +436,18 @@ export class InputBar {
 
     promptBtn?.addEventListener('click', () => this._togglePromptPanel());
     this.el.querySelector('#close-prompt-btn')?.addEventListener('click', () => this._togglePromptPanel(false));
+    thinkingBtn?.addEventListener('click', () => this._toggleThinkingPanel());
+    this.el.querySelector('#close-thinking-btn')?.addEventListener('click', () => this._toggleThinkingPanel(false));
+    this.el.querySelectorAll('[data-thinking-mode]').forEach((button) => {
+      button.addEventListener('click', () => {
+        store.setThinkingMode(button.dataset.thinkingMode);
+        this._refreshThinkingControls();
+      });
+    });
+    this.el.querySelector('#thinking-effort')?.addEventListener('change', (event) => {
+      store.setReasoningEffort(event.target.value);
+      this._refreshThinkingControls();
+    });
     this.el.querySelector('#save-prompt-btn')?.addEventListener('click', () => this._saveCurrentPrompt());
     this.el.querySelector('#prompt-list')?.addEventListener('click', (e) => {
       const deleteBtn = e.target.closest('.delete-prompt');
@@ -443,6 +521,7 @@ export class InputBar {
     document.addEventListener('caps:changed', () => {
       this.setModel(this._currentModel);
     });
+    document.addEventListener('settings:changed', () => this._refreshThinkingControls());
   }
 
   _autoResize(textarea) {
@@ -463,6 +542,7 @@ export class InputBar {
     const panel = this.el?.querySelector('#prompt-panel');
     const button = this.el?.querySelector('#prompt-btn');
     if (!panel) return;
+    if (force) this._toggleThinkingPanel(false);
     panel.classList.toggle('hidden', !this._promptOpen);
     panel.classList.toggle('flex', this._promptOpen);
     button?.setAttribute('aria-expanded', String(this._promptOpen));
@@ -472,6 +552,47 @@ export class InputBar {
     } else {
       this.focus();
     }
+  }
+
+  _toggleThinkingPanel(force = !this._thinkingOpen) {
+    this._thinkingOpen = force;
+    const panel = this.el?.querySelector('#thinking-panel');
+    const button = this.el?.querySelector('#thinking-btn');
+    if (!panel) return;
+    if (force) this._togglePromptPanel(false);
+    panel.classList.toggle('hidden', !this._thinkingOpen);
+    panel.classList.toggle('flex', this._thinkingOpen);
+    button?.setAttribute('aria-expanded', String(this._thinkingOpen));
+    if (this._thinkingOpen) {
+      this._refreshThinkingControls();
+    } else {
+      this.focus();
+    }
+  }
+
+  _refreshThinkingControls() {
+    if (!this.el) return;
+    const { thinkingMode, reasoningEffort } = store.getThinkingParameters();
+    const active = thinkingMode !== 'auto' || reasoningEffort !== 'default';
+    const button = this.el.querySelector('#thinking-btn');
+    if (button) {
+      button.className = `${THINKING_BUTTON_BASE} ${active ? THINKING_BUTTON_ACTIVE : THINKING_BUTTON_IDLE}`;
+      button.title = thinkingTitle(thinkingMode, reasoningEffort);
+    }
+    this.el.querySelectorAll('[data-thinking-mode]').forEach((element) => {
+      const selected = element.dataset.thinkingMode === thinkingMode;
+      element.className = `${THINKING_SEGMENT_BASE} ${selected ? THINKING_SEGMENT_ON : THINKING_SEGMENT_OFF}`;
+      element.setAttribute('aria-pressed', String(selected));
+    });
+    const effort = this.el.querySelector('#thinking-effort');
+    if (effort) {
+      effort.value = reasoningEffort;
+      effort.disabled = this._effortSupported === false;
+      effort.title = this._effortSupported === false
+        ? 'This chat template does not support reasoning_effort' : '';
+    }
+    const hint = this.el.querySelector('#thinking-effort-hint');
+    if (hint) hint.classList.toggle('hidden', this._effortSupported !== false);
   }
 
   _renderPromptList() {
@@ -1243,6 +1364,18 @@ export class InputBar {
     } else {
       this._updateAttachmentButtons();
     }
+    this._detectEffortSupport();
+  }
+
+  _detectEffortSupport() {
+    const baseUrl = store.getActiveEndpoint()?.baseUrl || store.getSettings().baseUrl;
+    const token = ++this._effortSupportToken;
+    const modelId = this._currentModel;
+    store.detectReasoningEffortSupport(baseUrl, modelId).then((supported) => {
+      if (token !== this._effortSupportToken) return;
+      this._effortSupported = supported;
+      this._refreshThinkingControls();
+    });
   }
 
   _updateAttachmentButtons() {
