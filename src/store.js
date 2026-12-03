@@ -1,4 +1,5 @@
 import {
+  DEFAULT_THINKING_MODE,
   normalizeReasoningEffort,
   normalizeThinkingMode,
   sanitizeGenerationParameters,
@@ -40,8 +41,8 @@ const DEFAULT_SETTINGS = {
   autoStopRepetition: true,
   // VoxCPM2-style raw PCM streaming. Non-streaming WAV remains the fallback.
   streamTTS: true,
-  // Thinking controls: 'auto' sends nothing and keeps the server default.
-  thinkingMode: 'auto',
+  // Thinking controls: 'off' is the product default; 'auto' sends nothing.
+  thinkingMode: DEFAULT_THINKING_MODE,
   reasoningEffort: 'default',
   // Optional read-only AX8860 aggregator, e.g. http://192.0.2.20:8888/api/all
   deviceMetricsUrl: '',

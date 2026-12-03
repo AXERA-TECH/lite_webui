@@ -3,6 +3,8 @@
 // panel, but they travel through the same sanitizer so every request path
 // (chat, regenerate, audio follow-up) picks them up consistently.
 export const THINKING_MODES = ['auto', 'on', 'off'];
+// Product default: thinking is off unless the user opts in.
+export const DEFAULT_THINKING_MODE = 'off';
 // The shipped AXERA templates either ignore reasoning_effort (Qwen3.5/3.6) or
 // accept exactly low/medium/xhigh (Qwen3.8). Other levels make the template
 // raise, so they are deliberately not offered.
@@ -25,7 +27,7 @@ export const GENERATION_PARAMETER_FIELDS = [
 ];
 
 export function normalizeThinkingMode(value) {
-  return THINKING_MODES.includes(value) ? value : 'auto';
+  return THINKING_MODES.includes(value) ? value : DEFAULT_THINKING_MODE;
 }
 
 export function normalizeReasoningEffort(value) {

@@ -17,7 +17,11 @@ import {
 import { icon } from '../icons.js';
 import { DEFAULT_CONTEXT_LIMIT_TOKENS, resolveContextConfig } from '../context.js';
 import { MicrophoneRecorder } from '../audio.js';
-import { REASONING_EFFORT_LEVELS, THINKING_MODES } from '../generation-parameters.js';
+import {
+  DEFAULT_THINKING_MODE,
+  REASONING_EFFORT_LEVELS,
+  THINKING_MODES,
+} from '../generation-parameters.js';
 
 const VIDEO_SIZE_LIMIT_MB = 50;
 // Video is sent as N still frames (the AX8860 vision backend cannot encode merged video frames).
@@ -119,7 +123,7 @@ export class InputBar {
         ? 'Enter text to speak…'
         : 'Type a message…';
     const { thinkingMode, reasoningEffort } = store.getThinkingParameters();
-    const thinkingActive = thinkingMode !== 'auto' || reasoningEffort !== 'default';
+    const thinkingActive = thinkingMode !== DEFAULT_THINKING_MODE || reasoningEffort !== 'default';
     const inputBoxClass = this._drawMode
       ? 'border-violet-400 dark:border-violet-500'
       : this._ttsMode
@@ -573,7 +577,7 @@ export class InputBar {
   _refreshThinkingControls() {
     if (!this.el) return;
     const { thinkingMode, reasoningEffort } = store.getThinkingParameters();
-    const active = thinkingMode !== 'auto' || reasoningEffort !== 'default';
+    const active = thinkingMode !== DEFAULT_THINKING_MODE || reasoningEffort !== 'default';
     const button = this.el.querySelector('#thinking-btn');
     if (button) {
       button.className = `${THINKING_BUTTON_BASE} ${active ? THINKING_BUTTON_ACTIVE : THINKING_BUTTON_IDLE}`;

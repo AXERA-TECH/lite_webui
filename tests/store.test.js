@@ -348,15 +348,15 @@ describe('model generation profiles', () => {
 });
 
 describe('thinking settings', () => {
-  it('defaults to the server default', () => {
-    expect(store.getThinkingParameters()).toEqual({ thinkingMode: 'auto', reasoningEffort: 'default' });
+  it('defaults to thinking off', () => {
+    expect(store.getThinkingParameters()).toEqual({ thinkingMode: 'off', reasoningEffort: 'default' });
   });
 
   it('normalizes invalid persisted values', () => {
     store.saveSettings({ thinkingMode: 'on', reasoningEffort: 'low' });
     expect(store.getThinkingParameters()).toEqual({ thinkingMode: 'on', reasoningEffort: 'low' });
     store.saveSettings({ thinkingMode: 'loud', reasoningEffort: 'huge' });
-    expect(store.getThinkingParameters()).toEqual({ thinkingMode: 'auto', reasoningEffort: 'default' });
+    expect(store.getThinkingParameters()).toEqual({ thinkingMode: 'off', reasoningEffort: 'default' });
   });
 
   it('saves mode and effort independently of other settings', () => {
@@ -365,9 +365,9 @@ describe('thinking settings', () => {
     expect(store.setReasoningEffort('xhigh')).toBe('xhigh');
     expect(store.getThinkingParameters()).toEqual({ thinkingMode: 'off', reasoningEffort: 'xhigh' });
     expect(store.getSettings()).toMatchObject({ temperature: 0.3, systemPrompt: 'keep me' });
-    expect(store.setThinkingMode('bogus')).toBe('auto');
+    expect(store.setThinkingMode('bogus')).toBe('off');
     expect(store.setReasoningEffort('bogus')).toBe('default');
-    expect(store.getThinkingParameters()).toEqual({ thinkingMode: 'auto', reasoningEffort: 'default' });
+    expect(store.getThinkingParameters()).toEqual({ thinkingMode: 'off', reasoningEffort: 'default' });
   });
 });
 

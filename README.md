@@ -301,7 +301,8 @@ The **brain button** in the input toolbar opens a quick Thinking panel:
 
 - **Mode** — `Auto` (send nothing, keep the server default), `On`, or `Off`.
   It is sent as `chat_template_kwargs.enable_thinking` and overrides the
-  per-model Enable Thinking default while not set to Auto.
+  per-model Enable Thinking default while not set to Auto. The default is
+  `Off`, matching the backend's `--reasoning off` default.
 - **Effort** — `default`, `low`, `medium`, or `xhigh`, sent as
   `reasoning_effort`. The control is disabled automatically when the model's
   chat template does not support it (read from `/props`).

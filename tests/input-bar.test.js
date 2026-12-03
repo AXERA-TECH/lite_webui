@@ -923,13 +923,17 @@ describe('InputBar – thinking controls', () => {
     expect(button.getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('persists mode and effort and marks the toolbar button active', () => {
+  it('defaults to off and marks the toolbar button active only for non-default choices', () => {
     const bar = makeBar();
-    bar.el.querySelector('#thinking-btn').click();
-    bar.el.querySelector('[data-thinking-mode="off"]').click();
     expect(store.getThinkingParameters().thinkingMode).toBe('off');
+    expect(bar.el.querySelector('#thinking-btn').className).not.toContain('text-violet-500');
+    bar.el.querySelector('#thinking-btn').click();
     expect(bar.el.querySelector('[data-thinking-mode="off"]').getAttribute('aria-pressed')).toBe('true');
-    expect(bar.el.querySelector('[data-thinking-mode="on"]').getAttribute('aria-pressed')).toBe('false');
+
+    bar.el.querySelector('[data-thinking-mode="on"]').click();
+    expect(store.getThinkingParameters().thinkingMode).toBe('on');
+    expect(bar.el.querySelector('[data-thinking-mode="on"]').getAttribute('aria-pressed')).toBe('true');
+    expect(bar.el.querySelector('[data-thinking-mode="off"]').getAttribute('aria-pressed')).toBe('false');
     expect(bar.el.querySelector('#thinking-btn').className).toContain('text-violet-500');
 
     const effort = bar.el.querySelector('#thinking-effort');
@@ -938,9 +942,9 @@ describe('InputBar – thinking controls', () => {
     expect(store.getThinkingParameters().reasoningEffort).toBe('xhigh');
     expect(bar.el.querySelector('#thinking-btn').title).toContain('effort xhigh');
 
-    // Back to auto while an effort is still selected keeps the button active.
-    bar.el.querySelector('[data-thinking-mode="auto"]').click();
-    expect(store.getThinkingParameters().thinkingMode).toBe('auto');
+    // Back to off while an effort is still selected keeps the button active.
+    bar.el.querySelector('[data-thinking-mode="off"]').click();
+    expect(store.getThinkingParameters().thinkingMode).toBe('off');
     expect(bar.el.querySelector('#thinking-btn').className).toContain('text-violet-500');
     effort.value = 'default';
     effort.dispatchEvent(new Event('change', { bubbles: true }));
