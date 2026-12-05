@@ -47,6 +47,8 @@ are stored in the browser's `localStorage`. They are not uploaded by Lite WebUI.
 | `src/components/app.js` | Application composition and request lifecycle |
 | `src/components/chat.js` | Conversation rendering, markdown, thinking blocks, metrics, and branching |
 | `src/components/input-bar.js` | Composer, multimodal input, commands, context badge, and the Thinking (enable_thinking / reasoning_effort) panel |
+| `src/components/status-strip.js` | Always-visible chat status strip: model/config chips and live device metrics |
+| `src/device-metrics.js` | Shared tempmon/monitor payload parsing and active-board selection |
 | `src/components/settings-modal.js` | Endpoints, context presets, capability and generation settings |
 | `src/components/health-panel.js` | Endpoint checks and optional AX8860 device metrics |
 | `src/components/model-picker.js` | Model selection and capability presentation |

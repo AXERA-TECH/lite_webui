@@ -310,6 +310,20 @@ The **brain button** in the input toolbar opens a quick Thinking panel:
 Both values are saved with the other settings and apply to every chat request,
 including regeneration and audio follow-ups.
 
+### 6. Chat status strip
+
+A compact, always-visible strip under the chat header shows the active model,
+context, MTP mode, and live device telemetry: CPU, NPU utilization, CMM/OS
+memory, SoC temperature, and DDR bandwidth. It refreshes every second, keeps
+session peaks for NPU utilization and SoC temperature (so you can still see what
+happened after a response finishes), and can be collapsed to just the model
+name. Click **详情** to open the full Health Panel.
+
+Data comes from the same read-only tempmon/monitor URL as the Health Panel
+(Settings → Device Metrics). When Lite WebUI is embedded in ax-model-manager,
+the Manager passes a `metrics` launch parameter automatically. Hide the strip
+with Settings → Show status strip.
+
 ## Everyday interface guide
 
 | Button or control | Purpose |
@@ -318,6 +332,7 @@ including regeneration and audio follow-ups.
 | Activity button | Open Service Health and optional AX8860 device metrics |
 | Sparkle button | Open Prompt Library |
 | Brain button | Open Thinking mode / reasoning effort |
+| Status strip | Live model config and device metrics under the chat header |
 | Paperclip button | Attach a document |
 | Image button | Attach an image/video, or record audio when the model is audio-capable |
 | Draw button | Switch to image generation mode |
