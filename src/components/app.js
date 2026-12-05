@@ -17,6 +17,7 @@ import { InputBar } from './input-bar.js';
 import { ModelPicker } from './model-picker.js';
 import { SettingsModal } from './settings-modal.js';
 import { HealthPanel } from './health-panel.js';
+import { StatusStrip } from './status-strip.js';
 import { icon } from '../icons.js';
 
 export class App {
@@ -165,6 +166,10 @@ export class App {
     header.querySelector('#model-picker-mount').appendChild(this.modelPicker.render());
     header.querySelector('#health-panel-mount').appendChild(this.healthPanel.render());
     main.appendChild(header);
+
+    // Persistent device/model status strip (hidden via Settings if not wanted).
+    this.statusStrip = new StatusStrip();
+    main.appendChild(this.statusStrip.render());
 
     // Chat area
     const chatWrapper = document.createElement('div');

@@ -2,6 +2,9 @@ import { store } from '../store.js';
 import { checkEndpointHealth } from '../api.js';
 import { icon } from '../icons.js';
 import { copyToClipboard } from '../clipboard.js';
+import { fetchDeviceMetrics, findActiveDevice } from '../device-metrics.js';
+
+export { fetchDeviceMetrics, findActiveDevice } from '../device-metrics.js';
 
 function escapeHtml(str) {
   return String(str)
@@ -15,50 +18,6 @@ function formatLatency(ms) {
   if (ms == null) return '—';
   if (ms < 1000) return `${ms} ms`;
   return `${(ms / 1000).toFixed(2)} s`;
-}
-
-function endpointTarget(baseUrl) {
-  try {
-    const url = new URL(String(baseUrl || ''));
-    return {
-      hostname: url.hostname,
-      port: Number(url.port || (url.protocol === 'https:' ? 443 : 80)),
-    };
-  } catch {
-    return null;
-  }
-}
-
-export function findActiveDevice(payload, baseUrl) {
-  const boards = Array.isArray(payload?.boards) ? payload.boards : [];
-  if (!boards.length) return { board: null, server: null };
-  const target = endpointTarget(baseUrl);
-  const hostBoard = target
-    ? boards.find(board => String(board.ip || board.agent?.ip || '') === target.hostname)
-    : null;
-  const candidate = hostBoard || (boards.length === 1 ? boards[0] : null);
-  if (!candidate) return { board: null, server: null };
-
-  const servers = Array.isArray(candidate.inference?.servers) ? candidate.inference.servers : [];
-  if (target) {
-    const exact = servers.find(server => Number(server.port) === target.port);
-    if (exact) return { board: candidate, server: exact };
-  }
-  if (servers.length === 1) return { board: candidate, server: servers[0] };
-  return { board: candidate, server: null };
-}
-
-export async function fetchDeviceMetrics(url) {
-  const target = new URL(String(url || ''), window.location.href);
-  // tempmon omits history from /api/all by default. Lite WebUI offers a
-  // five-minute trend selector, so explicitly request its bounded ring buffer.
-  target.searchParams.set('history', '300');
-  const response = await fetch(target.toString(), {
-    cache: 'no-store',
-    headers: { Accept: 'application/json' },
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return response.json();
 }
 
 function formatKb(value) {

@@ -371,6 +371,37 @@ describe('thinking settings', () => {
   });
 });
 
+describe('status strip settings', () => {
+  it('defaults to visible and expanded', () => {
+    expect(store.getSettings().showStatusStrip).toBe(true);
+    expect(store.getSettings().statusStripCollapsed).toBe(false);
+  });
+
+  it('persists the visibility and collapse choices', () => {
+    store.saveSettings({ showStatusStrip: false, statusStripCollapsed: true });
+    expect(store.getSettings().showStatusStrip).toBe(false);
+    expect(store.getSettings().statusStripCollapsed).toBe(true);
+  });
+});
+
+describe('launch parameters', () => {
+  it('applies the metrics URL and context from the launch params', () => {
+    window.history.replaceState({}, '', '/?api=http://192.0.2.10:18080&metrics=http://192.0.2.10:8080/api/stats&ctx=32768');
+    const result = store.applyLaunchParameters();
+    expect(result.baseUrl).toBe('http://192.0.2.10:18080');
+    expect(store.getSettings().deviceMetricsUrl).toBe('http://192.0.2.10:8080/api/stats');
+    expect(store.getSettings().contextLimitTokens).toBe(32768);
+    window.history.replaceState({}, '', '/');
+  });
+
+  it('ignores a non-http metrics param', () => {
+    window.history.replaceState({}, '', '/?api=http://192.0.2.10:18080&metrics=javascript:alert(1)');
+    store.applyLaunchParameters();
+    expect(store.getSettings().deviceMetricsUrl).toBe('');
+    window.history.replaceState({}, '', '/');
+  });
+});
+
 describe('reasoning effort capability detection', () => {
   it('reads supports_reasoning_effort from /props and caches the result', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({

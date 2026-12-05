@@ -44,6 +44,9 @@ const DEFAULT_SETTINGS = {
   // Thinking controls: 'off' is the product default; 'auto' sends nothing.
   thinkingMode: DEFAULT_THINKING_MODE,
   reasoningEffort: 'default',
+  // Chat status strip: always-visible device/model telemetry.
+  showStatusStrip: true,
+  statusStripCollapsed: false,
   // Optional read-only AX8860 aggregator, e.g. http://192.0.2.20:8888/api/all
   deviceMetricsUrl: '',
 };
@@ -133,6 +136,8 @@ function normalizeSettings(settings = {}) {
   merged.streamTTS = merged.streamTTS !== false;
   merged.thinkingMode = normalizeThinkingMode(merged.thinkingMode);
   merged.reasoningEffort = normalizeReasoningEffort(merged.reasoningEffort);
+  merged.showStatusStrip = merged.showStatusStrip !== false;
+  merged.statusStripCollapsed = merged.statusStripCollapsed === true;
   merged.deviceMetricsUrl = normalizeDeviceMetricsUrl(merged.deviceMetricsUrl);
 
   const videoFrameMaxSide = Number(merged.videoFrameMaxSide);
@@ -393,10 +398,16 @@ export const store = {
     // Model Manager knows the runtime's real context window; honour it so the
     // client-side limit matches the server instead of the 8K default.
     const contextTokens = Number(params.get('ctx') || params.get('context'));
-    if (Number.isFinite(contextTokens) && contextTokens > 0) {
+    const rawMetrics = params.get('metrics') || params.get('deviceMetrics');
+    if ((Number.isFinite(contextTokens) && contextTokens > 0) || (rawMetrics && /^https?:\/\//i.test(rawMetrics))) {
       const settings = this.getSettings();
-      settings.contextLimitTokens = normalizeContextLimitTokens(contextTokens);
-      settings.contextLimitAuto = false;
+      if (Number.isFinite(contextTokens) && contextTokens > 0) {
+        settings.contextLimitTokens = normalizeContextLimitTokens(contextTokens);
+        settings.contextLimitAuto = false;
+      }
+      if (rawMetrics && /^https?:\/\//i.test(rawMetrics)) {
+        settings.deviceMetricsUrl = rawMetrics.replace(/\/+$/, '');
+      }
       this.saveSettings(settings);
     }
 
