@@ -36,6 +36,18 @@ describe('stream progress – server per-token timings', () => {
     expect(snap.completionTokens).toBe(1);
   });
 
+  it('handles multi-token chunks (speculative decoding / MTP)', () => {
+    const p = createStreamProgress(0);
+    applyServerTimings(p, { predicted_n: 1, predicted_ms: 0 }, 1);
+    applyServerTimings(p, { predicted_n: 4, predicted_ms: 20 }, 2); // 3 tokens in one chunk
+    applyServerTimings(p, { predicted_n: 7, predicted_ms: 40 }, 3);
+
+    const snap = snapshotProgress(p, 3);
+    expect(snap.decodeTps).toBeCloseTo((6 / 40) * 1000, 5);
+    expect(snap.instantMs).toBeCloseTo(20 / 3, 5);
+    expect(snap.completionTokens).toBe(7);
+  });
+
   it('ignores the duplicate timings chunk that carries final usage', () => {
     const p = createStreamProgress(0);
     applyServerTimings(p, { predicted_n: 1, predicted_ms: 0 }, 1);
