@@ -4,6 +4,22 @@ All notable changes to Lite WebUI are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.2] - 2026-12-12
+
+### Security
+
+- Added a zero-dependency allowlist HTML sanitizer to Markdown rendering and escaped code-fence language identifiers to prevent XSS from untrusted model output.
+- Escaped model IDs, endpoint names, and document badges in `ModelPicker` and `Chat`, validated URL schemes before opening media tabs, and restricted dev-proxy targets to `http:`/`https:`.
+
+### Fixed
+
+- Fixed context auto-reset still sending pre-reset history on the turn that triggered the reset.
+- Aborted in-flight streams when switching, creating, deleting, or clearing conversations to prevent cross-conversation DOM corruption and stuck send states.
+- Merged split SSE `timings` and `usage` chunks incrementally and accepted `data:` lines with or without a space.
+- Fixed odd-byte PCM chunk misalignment in `PcmStreamPlayer` and plain-text response fallback in `submitAudioTextRequest`.
+- Fixed memory and resource leaks across TTS `blob:` ObjectURLs, live-metrics timers, microphone tracks, video frame extraction timers, SSE readers/abort listeners, PDF documents, and dev-proxy upstream requests.
+- Fixed `StatusStrip` and `HealthPanel` reactive polling on `settings:changed`, `null` telemetry rendering as `0`, `SettingsModal` unconditionally disabling `contextLimitAuto`, `store.deletePrompt` persisting built-in prompts, and `documents.js` `text/*` MIME / UTF-8 truncation handling.
+
 ## [1.3.1] - 2026-12-12
 
 ### Added
