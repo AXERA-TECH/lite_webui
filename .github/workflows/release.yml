@@ -53,19 +53,22 @@ jobs:
         run: |
           set -euo pipefail
           version="$(cat VERSION)"
+          prev="$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)"
+          prev_version="${prev#v}"
           notes="$(mktemp)"
-          awk -v v="$version" '
+          # Collect every changelog section newer than the previous tag, so a
+          # release that contains several versions lists all of them.
+          awk -v v="$version" -v p="$prev_version" '
             /^## \[/ {
-              if (found) exit
-              if (index($0, "## [" v "]") == 1) { found = 1; next }
+              if (p != "" && index($0, "## [" p "]") == 1) exit
+              if (index($0, "## [" v "]") == 1) found = 1
             }
             found { print }
           ' CHANGELOG.md > "$notes"
-          if [ ! -s "$notes" ]; then
+          if ! grep -q "## \[${version}\]" "$notes"; then
             echo "::error::CHANGELOG.md has no entry for ${version}"
             exit 1
           fi
-          prev="$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)"
           {
             cat "$notes"
             printf '\n---\n\n'
