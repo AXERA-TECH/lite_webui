@@ -1,5 +1,6 @@
 import { store } from '../store.js';
 import { icon } from '../icons.js';
+import { APP_VERSION } from '../version.js';
 
 function relativeTime(isoString) {
   const now = Date.now();
@@ -105,7 +106,9 @@ export class Sidebar {
             </div>
             <div class="min-w-0">
               <div class="truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--c-side-tx2)]">AXERA</div>
-              <div class="truncate text-[10px] text-[var(--c-side-tx3)]">Lite WebUI</div>
+              <div class="truncate text-[10px] text-[var(--c-side-tx3)]" title="Lite WebUI version ${escapeHtml(APP_VERSION)}">
+                Lite WebUI <span class="font-mono tabular-nums">v${escapeHtml(APP_VERSION)}</span>
+              </div>
             </div>
           </div>
         </div>

@@ -7,6 +7,7 @@ import {
   DEFAULT_CONTEXT_RESET_THRESHOLD_PERCENT,
 } from '../context.js';
 import { icon } from '../icons.js';
+import { APP_VERSION } from '../version.js';
 import { GENERATION_PARAMETER_FIELDS, parseStopSequences, validateGenerationParameters } from '../generation-parameters.js';
 
 function escapeHtml(value) {
@@ -46,7 +47,10 @@ export class SettingsModal {
       <div role="dialog" aria-modal="true" aria-labelledby="settings-title" tabindex="-1" class="modal-backdrop fixed inset-0 z-50 flex items-start justify-center pt-12 px-4 pb-8" style="background:rgba(0,0,0,0.7);backdrop-filter:blur(4px);">
         <div class="modal-panel bg-[var(--c-card)] border border-[var(--c-bd)] rounded-xl w-full max-w-lg max-h-[84vh] flex flex-col shadow-2xl">
           <div class="flex items-center justify-between px-5 py-4 border-b border-[var(--c-bd)] flex-shrink-0">
-            <h2 id="settings-title" class="text-[var(--c-tx)] font-semibold text-base">Settings</h2>
+            <div class="flex items-center gap-2">
+              <h2 id="settings-title" class="text-[var(--c-tx)] font-semibold text-base">Settings</h2>
+              <span class="rounded bg-[var(--c-hi)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--c-tx3)]" title="Lite WebUI version">v${escapeHtml(APP_VERSION)}</span>
+            </div>
             <button id="settings-close" class="text-[var(--c-tx3)] hover:text-[var(--c-tx)] transition-colors p-1 rounded" aria-label="Close settings">
               ${icon('x')}
             </button>

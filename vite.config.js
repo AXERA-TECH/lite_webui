@@ -1,6 +1,9 @@
 import { defineConfig } from 'vite';
 import http from 'node:http';
 import https from 'node:https';
+import { readFileSync } from 'node:fs';
+
+const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
 
 /**
  * Dev-only CORS proxy middleware.
@@ -65,6 +68,9 @@ const lwProxyPlugin = {
 
 export default defineConfig({
   plugins: [lwProxyPlugin],
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version),
+  },
   build: {
     target: 'esnext',
     minify: 'esbuild',
