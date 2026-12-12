@@ -33,6 +33,7 @@ coverage/
 # Local markdown docs
 /*.md
 !/README.md
+!/CHANGELOG.md
 
 # Local scratch data
 tmp/
