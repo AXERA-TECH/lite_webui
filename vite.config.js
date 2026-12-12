@@ -30,6 +30,12 @@ const lwProxyPlugin = {
         return;
       }
 
+      if (targetUrl.protocol !== 'http:' && targetUrl.protocol !== 'https:') {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Only http: and https: targets are allowed' }));
+        return;
+      }
+
       const httpModule = targetUrl.protocol === 'https:' ? https : http;
 
       // Forward headers, stripping browser/CORS-related ones
@@ -52,9 +58,21 @@ const lwProxyPlugin = {
       const proxyReq = httpModule.request(options, (proxyRes) => {
         res.writeHead(proxyRes.statusCode ?? 200, proxyRes.headers);
         proxyRes.pipe(res); // stream response directly (supports SSE)
+        proxyRes.on('error', () => {
+          if (!res.writableEnded) res.end();
+        });
+      });
+
+      const cleanupUpstream = () => {
+        if (!proxyReq.destroyed) proxyReq.destroy();
+      };
+      req.on('aborted', cleanupUpstream);
+      res.on('close', () => {
+        if (!res.writableEnded) cleanupUpstream();
       });
 
       proxyReq.on('error', (err) => {
+        if (res.writableEnded || res.destroyed) return;
         if (!res.headersSent) {
           res.writeHead(502, { 'Content-Type': 'application/json' });
         }

@@ -14,36 +14,43 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+function toFiniteNumber(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
 function formatLatency(ms) {
-  if (ms == null) return '—';
-  if (ms < 1000) return `${ms} ms`;
-  return `${(ms / 1000).toFixed(2)} s`;
+  const number = toFiniteNumber(ms);
+  if (number === null) return '—';
+  if (number < 1000) return `${number} ms`;
+  return `${(number / 1000).toFixed(2)} s`;
 }
 
 function formatKb(value) {
-  const number = Number(value);
-  if (!Number.isFinite(number) || number <= 0) return '—';
+  const number = toFiniteNumber(value);
+  if (number === null || number <= 0) return '—';
   return `${(number / 1024 / 1024).toFixed(1)} GB`;
 }
 
 function formatTokens(value) {
-  const number = Number(value);
-  if (!Number.isFinite(number) || number <= 0) return '—';
+  const number = toFiniteNumber(value);
+  if (number === null || number <= 0) return '—';
   return number.toLocaleString();
 }
 
 function formatCpuLoad(load = {}) {
-  const values = [load['1'], load['5'], load['15']].map(value => Number(value));
-  if (!values.every(Number.isFinite)) return '—';
+  const values = [load['1'], load['5'], load['15']].map(toFiniteNumber);
+  if (values.some(value => value === null)) return '—';
   return values.map(value => value.toFixed(2)).join(' / ');
 }
 
 function formatCpuInfo(metrics = {}) {
-  const cores = Number(metrics.cpu_cores);
+  const cores = toFiniteNumber(metrics.cpu_cores);
   const frequencies = Array.isArray(metrics.cpu_freqs)
-    ? metrics.cpu_freqs.map(value => Number(value)).filter(Number.isFinite)
+    ? metrics.cpu_freqs.map(toFiniteNumber).filter(value => value !== null)
     : [];
-  const coreText = Number.isFinite(cores) && cores > 0 ? `${cores} cores` : '—';
+  const coreText = cores !== null && cores > 0 ? `${cores} cores` : '—';
   if (!frequencies.length) return coreText;
   const min = Math.min(...frequencies);
   const max = Math.max(...frequencies);
@@ -56,9 +63,9 @@ function formatCpuInfo(metrics = {}) {
 function formatRootDisk(metrics = {}) {
   const disks = Array.isArray(metrics.disks) ? metrics.disks : [];
   const root = disks.find(disk => disk?.mount === '/') || {};
-  const total = Number(root.total_kb);
-  const used = Number(root.used_kb);
-  if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(used)) return '—';
+  const total = toFiniteNumber(root.total_kb);
+  const used = toFiniteNumber(root.used_kb);
+  if (total === null || total <= 0 || used === null) return '—';
   return `${formatKb(used)} / ${formatKb(total)}`;
 }
 
@@ -139,8 +146,8 @@ export function summarizeDeviceHistory(samples, key) {
 }
 
 function formatHistoryKb(value) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) return '—';
+  const number = toFiniteNumber(value);
+  if (number === null) return '—';
   return `${(number / 1024 / 1024).toFixed(1)} GB`;
 }
 
@@ -216,6 +223,7 @@ export class HealthPanel {
 
   hide() {
     if (!this.visible) return;
+    document.removeEventListener('settings:changed', this._onSettingsChanged);
     this.panelEl?.removeEventListener('click', this._onDeviceHistoryClick);
     this.panelEl?.remove();
     this.panelEl = null;
@@ -265,7 +273,7 @@ export class HealthPanel {
     const result = this._results.get(endpoint.id);
     const models = result?.models || [];
     return `
-      <article class="endpoint-health rounded-xl border border-[var(--c-bd)] p-4" data-endpoint-id="${endpoint.id}">
+      <article class="endpoint-health rounded-xl border border-[var(--c-bd)] p-4" data-endpoint-id="${escapeHtml(endpoint.id)}">
         <div class="flex items-start gap-3">
           <span class="mt-1.5 h-2.5 w-2.5 flex-shrink-0 rounded-full ${statusClass(result)}"></span>
           <div class="min-w-0 flex-1">
@@ -360,7 +368,6 @@ export class HealthPanel {
   _stopDevicePolling() {
     if (this._deviceTimer) clearInterval(this._deviceTimer);
     this._deviceTimer = null;
-    document.removeEventListener('settings:changed', this._onSettingsChanged);
   }
 
   async _refreshDeviceMetrics() {
@@ -470,8 +477,18 @@ export class HealthPanel {
     const agentInfo = metrics.agent || {};
     const npuInfo = metrics.npu || {};
     const llamaInfo = metrics.llama || {};
-    const temperatures = Array.isArray(metrics.zones) ? metrics.zones.map(zone => Number(zone.c)).filter(Number.isFinite) : [];
+    const temperatures = Array.isArray(metrics.zones)
+      ? metrics.zones.map(zone => toFiniteNumber(zone?.c)).filter(value => value !== null)
+      : [];
     const maxTemp = temperatures.length ? Math.max(...temperatures) : null;
+    const memTotal = toFiniteNumber(memory.total_kb);
+    const memAvail = toFiniteNumber(memory.avail_kb);
+    const osUsedKb = memTotal !== null && memAvail !== null ? memTotal - memAvail : null;
+    const rxMbps = toFiniteNumber(network.rx_mbps);
+    const txMbps = toFiniteNumber(network.tx_mbps);
+    const networkText = rxMbps === null && txMbps === null
+      ? '—'
+      : `↓${rxMbps === null ? '—' : rxMbps.toFixed(1)} / ↑${txMbps === null ? '—' : txMbps.toFixed(1)} Mbps`;
     const inference = board.inference || {};
     const inferenceState = server?.state || (inference.online_count ? 'online' : 'offline');
     const context = server?.context_total
@@ -566,9 +583,9 @@ export class HealthPanel {
           <div><div class="text-[var(--c-tx3)]">CPU load (1/5/15)</div><div class="mt-0.5 font-medium">${formatCpuLoad(metrics.load)}</div></div>
           <div><div class="text-[var(--c-tx3)]">CPU</div><div class="mt-0.5 font-medium">${formatCpuInfo(metrics)}</div></div>
           <div><div class="text-[var(--c-tx3)]">CMM</div><div class="mt-0.5 font-medium">${formatKb(cmm.used_kb)} / ${formatKb(cmm.total_kb)}</div></div>
-          <div><div class="text-[var(--c-tx3)]">OS memory</div><div class="mt-0.5 font-medium">${formatKb(Number(memory.total_kb || 0) - Number(memory.avail_kb || 0))} / ${formatKb(memory.total_kb)}</div></div>
+          <div><div class="text-[var(--c-tx3)]">OS memory</div><div class="mt-0.5 font-medium">${formatKb(osUsedKb)} / ${formatKb(memTotal)}</div></div>
           <div><div class="text-[var(--c-tx3)]">NPU max temp</div><div class="mt-0.5 font-medium">${maxTemp == null ? '—' : `${maxTemp.toFixed(1)}°C`}</div></div>
-          <div><div class="text-[var(--c-tx3)]">Network</div><div class="mt-0.5 font-medium">↓${Number(network.rx_mbps || 0).toFixed(1)} / ↑${Number(network.tx_mbps || 0).toFixed(1)} Mbps</div></div>
+          <div><div class="text-[var(--c-tx3)]">Network</div><div class="mt-0.5 font-medium">${networkText}</div></div>
           <div><div class="text-[var(--c-tx3)]">Root disk</div><div class="mt-0.5 font-medium">${formatRootDisk(metrics)}</div></div>
           <div><div class="text-[var(--c-tx3)]">Ports</div><div class="mt-0.5 font-medium">${inference.port_range?.[0] || 18080}-${inference.port_range?.[1] || 18089} · ${inference.online_count || 0} online</div></div>
           <div><div class="text-[var(--c-tx3)]">Agent age</div><div class="mt-0.5 font-medium">${board.age_ms == null ? '—' : formatLatency(board.age_ms)}</div></div>

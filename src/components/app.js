@@ -20,6 +20,8 @@ import { HealthPanel } from './health-panel.js';
 import { StatusStrip } from './status-strip.js';
 import { icon } from '../icons.js';
 
+const MAX_TTS_URLS = 50;
+
 export class App {
   constructor(rootEl) {
     this.root = rootEl;
@@ -31,6 +33,7 @@ export class App {
     this.healthPanel = new HealthPanel();
     this._sidebarOpen = false;
     this._abortController = null;
+    this._activeRequestConvId = null;
     // The model that owns the API context represented by the ctx badge. Switching
     // models/endpoints starts a fresh server-side context.
     this._activeContextModel = '';
@@ -38,6 +41,8 @@ export class App {
     // that media (video/image dataUrls) remains visible even after an auto-reset
     // clears localStorage, or when localStorage quota prevents persistence.
     this._sessionMessages = new Map();
+    this._ttsUrls = new Set();
+    this._convTtsUrls = new Map();
   }
 
   init() {
@@ -103,16 +108,69 @@ export class App {
     }
   }
 
-  _createObjectUrl(blob) {
+  _createObjectUrl(blob, convId = null) {
     try {
-      return URL.createObjectURL(blob);
+      const url = URL.createObjectURL(blob);
+      if (url) {
+        this._ttsUrls.add(url);
+        if (convId) {
+          let convUrls = this._convTtsUrls.get(convId);
+          if (!convUrls) {
+            convUrls = new Set();
+            this._convTtsUrls.set(convId, convUrls);
+          }
+          convUrls.add(url);
+        }
+        while (this._ttsUrls.size > MAX_TTS_URLS) {
+          const oldest = this._ttsUrls.values().next().value;
+          this._revokeObjectUrl(oldest);
+        }
+      }
+      return url;
     } catch {
       return '';
     }
   }
 
+  _revokeObjectUrl(url) {
+    if (!url) return;
+    this._ttsUrls.delete(url);
+    for (const set of this._convTtsUrls.values()) set.delete(url);
+    try {
+      if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
+    } catch {}
+  }
+
+  _revokeConvTtsUrls(convId) {
+    const convUrls = this._convTtsUrls.get(convId);
+    if (!convUrls) return;
+    for (const url of [...convUrls]) this._revokeObjectUrl(url);
+    this._convTtsUrls.delete(convId);
+  }
+
+  _revokeAllTtsUrls() {
+    for (const url of [...this._ttsUrls]) {
+      try {
+        if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
+      } catch {}
+    }
+    this._ttsUrls.clear();
+    this._convTtsUrls.clear();
+  }
+
+  _abortActiveRequest() {
+    const controller = this._abortController;
+    this._abortController = null;
+    this._activeRequestConvId = null;
+    if (controller) {
+      controller.abort();
+      this.inputBar.setSending(false);
+    }
+  }
+
   _clearSessionMsgs(convId) {
     this._sessionMessages.delete(convId);
+    this._revokeConvTtsUrls(convId);
   }
 
   // Returns a conv-like object backed by in-memory messages when available,
@@ -203,6 +261,10 @@ export class App {
       this._syncSidebarLayout();
     });
 
+    window.addEventListener('beforeunload', () => {
+      this._revokeAllTtsUrls();
+    });
+
     // New chat
     document.addEventListener('sidebar:newchat', () => this._newChat());
 
@@ -212,8 +274,13 @@ export class App {
     });
 
     // Delete conversation
-    document.addEventListener('sidebar:deleted', () => {
+    document.addEventListener('sidebar:deleted', (e) => {
+      const deletedId = e.detail?.convId;
+      if (deletedId) this._clearSessionMsgs(deletedId);
       const currentId = store.getCurrentConversationId();
+      if (!deletedId || deletedId === this._activeRequestConvId || !currentId) {
+        this._abortActiveRequest();
+      }
       if (currentId) {
         this._selectConversation(currentId);
       } else {
@@ -244,7 +311,6 @@ export class App {
     // Stop generation
     document.addEventListener('inputbar:stop', () => {
       this._abortController?.abort();
-      this._abortController = null;
     });
 
     // Regenerate image in-place with same prompt (no new user message, new random seed)
@@ -332,6 +398,7 @@ export class App {
   }
 
   _newChat() {
+    this._abortActiveRequest();
     const model = this.modelPicker.getModel();
     const conv = store.createConversation(model);
     store.setCurrentConversationId(conv.id);
@@ -399,6 +466,7 @@ export class App {
   }
 
   _selectConversation(convId) {
+    this._abortActiveRequest();
     store.setCurrentConversationId(convId);
     const conv = store.getCurrentConversation();
     if (!conv) {
@@ -424,6 +492,7 @@ export class App {
 
     // /clean — wipes both the API context and the visual chat display
     if (trimmedText === '/clean' && !image && !video && !audio) {
+      this._abortActiveRequest();
       const convId = store.getCurrentConversationId();
       if (convId) {
         store.clearMessages(convId);
@@ -494,11 +563,13 @@ export class App {
     const preConv = store.getCurrentConversation();
     const projectedTokens = estimateThreadTokens(preConv?.messages, userMessage);
 
+    let didAutoReset = false;
     if (preConv?.messages?.length && projectedTokens >= contextConfig.resetTokens) {
       this._resetConversationContext(
         convId,
         `estimated ${projectedTokens.toLocaleString()} tokens reached the ${contextConfig.resetPercent}% auto-reset threshold`
       );
+      didAutoReset = true;
     }
 
     // Add to store & render — wrapped so any localStorage/DOM error is caught
@@ -533,7 +604,9 @@ export class App {
     // Use preConv (read before the store write) + userMessage directly so the
     // current message is always included even if the localStorage save failed,
     // and formatMessagesForApi can correctly identify it as the latest message.
-    let apiMessages = formatMessagesForApi([...(preConv?.messages || []), userMessage]);
+    // When auto-reset cleared the context, send only the fresh turn.
+    const historyForApi = didAutoReset ? [userMessage] : [...(preConv?.messages || []), userMessage];
+    let apiMessages = formatMessagesForApi(historyForApi);
     if (settings.systemPrompt && settings.systemPrompt.trim()) {
       apiMessages = [{ role: 'system', content: settings.systemPrompt.trim() }, ...apiMessages];
     }
@@ -542,8 +615,11 @@ export class App {
   }
 
   async _streamAssistantResponse(convId, model, apiMessages, cfg, settings) {
-    this._abortController = new AbortController();
-    const { signal } = this._abortController;
+    const controller = new AbortController();
+    this._abortController = controller;
+    this._activeRequestConvId = convId;
+    const { signal } = controller;
+    const isActiveConv = () => store.getCurrentConversationId() === convId && this._abortController === controller;
 
     let started = false;
     let fullText = '';
@@ -555,12 +631,13 @@ export class App {
       for await (const chunk of streamCompletion(cfg.baseUrl, cfg.apiKey, model, apiMessages, {
         signal,
         onMetrics: (m) => { metrics = m; },
-        onProgress: (p) => this.chat.updateLiveMetrics(p),
+        onProgress: (p) => { if (isActiveConv()) this.chat.updateLiveMetrics(p); },
         ...store.getGenerationParameters(cfg.baseUrl, model),
         ...store.getThinkingParameters(),
         idleTimeoutMs: 60000,
         retries: 2,
       })) {
+        if (!isActiveConv()) break;
         if (!started) {
           this.chat.startAssistantMessage();
           started = true;
@@ -572,11 +649,13 @@ export class App {
           lastRepCheckLen = fullText.length;
           if (isRepeatingOutput(fullText)) {
             autoStopped = true;
-            this._abortController?.abort();
+            controller.abort();
             break;
           }
         }
       }
+
+      if (!isActiveConv()) return;
 
       if (!started) this.chat.startAssistantMessage();
 
@@ -598,6 +677,7 @@ export class App {
       this._updateContextInfo();
       this.sidebar.update();
     } catch (err) {
+      if (!isActiveConv()) return;
       if (err.name === 'AbortError' || err.name === 'TimeoutError') {
         // User stopped, or the stream went idle — finalize whatever arrived.
         if (!started) this.chat.startAssistantMessage();
@@ -622,9 +702,12 @@ export class App {
         this.chat.showError(`Error: ${err.message}`);
       }
     } finally {
-      this._abortController = null;
-      this.inputBar.setSending(false);
-      this.inputBar.focus();
+      if (this._abortController === controller) {
+        this._abortController = null;
+        this._activeRequestConvId = null;
+        this.inputBar.setSending(false);
+        this.inputBar.focus();
+      }
     }
   }
 
@@ -835,11 +918,13 @@ export class App {
     const preConv = store.getCurrentConversation();
     const projectedTokens = estimateThreadTokens(preConv?.messages, userMessage);
 
+    let didAutoReset = false;
     if (preConv?.messages?.length && projectedTokens >= contextConfig.resetTokens) {
       this._resetConversationContext(
         convId,
         `estimated ${projectedTokens.toLocaleString()} tokens reached the ${contextConfig.resetPercent}% auto-reset threshold`,
       );
+      didAutoReset = true;
     }
 
     try {
@@ -861,7 +946,8 @@ export class App {
       this.sidebar.update();
     }
 
-    let apiMessages = formatMessagesForApi([...(preConv?.messages || []), userMessage]);
+    const historyForApi = didAutoReset ? [userMessage] : [...(preConv?.messages || []), userMessage];
+    let apiMessages = formatMessagesForApi(historyForApi);
     if (settings.systemPrompt && settings.systemPrompt.trim()) {
       apiMessages = [{ role: 'system', content: settings.systemPrompt.trim() }, ...apiMessages];
     }
@@ -917,8 +1003,11 @@ export class App {
     this.inputBar.setSending(true);
     this.chat.showTypingIndicator();
 
-    this._abortController = new AbortController();
-    const { signal } = this._abortController;
+    const controller = new AbortController();
+    this._abortController = controller;
+    this._activeRequestConvId = convId;
+    const { signal } = controller;
+    const isActiveConv = () => store.getCurrentConversationId() === convId && this._abortController === controller;
     const cfg = this._getApiConfig();
 
     try {
@@ -929,6 +1018,7 @@ export class App {
       // Convert HTTP URLs to base64 data URLs so images remain accessible
       // even after the backend is stopped — they become self-contained in the browser.
       const dataImages = await Promise.all(result.images.map(u => this._fetchImageAsDataUrl(u)));
+      if (!isActiveConv()) return;
       const assistantMsg = {
         role: 'assistant',
         content: `Generated image for: "${prompt}"`,
@@ -955,21 +1045,28 @@ export class App {
       this._updateContextInfo();
       this.sidebar.update();
     } catch (err) {
-      if (err.name !== 'AbortError') this.chat.showError(`Error: ${err.message}`);
+      if (isActiveConv() && err.name !== 'AbortError') this.chat.showError(`Error: ${err.message}`);
     } finally {
-      this._abortController = null;
-      this.inputBar.setSending(false);
-      this.inputBar.focus();
+      if (this._abortController === controller) {
+        this._abortController = null;
+        this._activeRequestConvId = null;
+        this.inputBar.setSending(false);
+        this.inputBar.focus();
+      }
     }
   }
 
   async _handleRegenerateTask({ originalTimestamp, model, prompt }) {
+    const convId = store.getCurrentConversationId();
     const originalMsg = this.chat.getMessageByTimestamp(originalTimestamp);
     this.chat.startRegeneratingMessage(originalTimestamp);
     this.inputBar.setSending(true);
 
-    this._abortController = new AbortController();
-    const { signal } = this._abortController;
+    const controller = new AbortController();
+    this._abortController = controller;
+    this._activeRequestConvId = convId;
+    const { signal } = controller;
+    const isActiveConv = () => store.getCurrentConversationId() === convId && this._abortController === controller;
     const cfg = this._getApiConfig();
 
     try {
@@ -979,6 +1076,7 @@ export class App {
 
       // Convert HTTP URLs to base64 data URLs for persistence.
       const dataImages = await Promise.all(result.images.map(u => this._fetchImageAsDataUrl(u)));
+      if (!isActiveConv()) return;
       const newMsg = {
         role: 'assistant',
         content: `Generated image for: "${prompt}"`,
@@ -991,23 +1089,32 @@ export class App {
 
       this.chat.replaceGeneratedImageMessage(originalTimestamp, newMsg);
 
-      // Update persisted message in store with data URLs.
-      const convId = store.getCurrentConversationId();
+      // Update persisted message in store and session cache with data URLs.
       if (convId) {
         store.updateMessage(convId, originalTimestamp, {
           ...(dataImages.length ? { generatedImages: dataImages } : {}),
           generatedSeed: newMsg.generatedSeed,
           generatedPrompt: prompt,
         });
+        const sessionMsgs = this._sessionMessages.get(convId);
+        if (sessionMsgs) {
+          const idx = sessionMsgs.findIndex(m => m.timestamp === originalTimestamp);
+          if (idx >= 0) sessionMsgs[idx] = { ...sessionMsgs[idx], ...newMsg };
+        }
       }
     } catch (err) {
-      // Restore original message on any failure (including abort)
-      if (originalMsg) this.chat.replaceGeneratedImageMessage(originalTimestamp, originalMsg);
-      if (err.name !== 'AbortError') this.chat.showError(`Regenerate failed: ${err.message}`);
+      if (isActiveConv()) {
+        // Restore original message on any failure (including abort)
+        if (originalMsg) this.chat.replaceGeneratedImageMessage(originalTimestamp, originalMsg);
+        if (err.name !== 'AbortError') this.chat.showError(`Regenerate failed: ${err.message}`);
+      }
     } finally {
-      this._abortController = null;
-      this.inputBar.setSending(false);
-      this.inputBar.focus();
+      if (this._abortController === controller) {
+        this._abortController = null;
+        this._activeRequestConvId = null;
+        this.inputBar.setSending(false);
+        this.inputBar.focus();
+      }
     }
   }
 
@@ -1035,8 +1142,11 @@ export class App {
     this.inputBar.setSending(true);
     this.chat.showTypingIndicator();
 
-    this._abortController = new AbortController();
-    const { signal } = this._abortController;
+    const controller = new AbortController();
+    this._abortController = controller;
+    this._activeRequestConvId = convId;
+    const { signal } = controller;
+    const isActiveConv = () => store.getCurrentConversationId() === convId && this._abortController === controller;
     const cfg = this._getApiConfig();
 
     try {
@@ -1051,7 +1161,8 @@ export class App {
         signal,
         settings: store.getSettings(),
       });
-      const url = this._createObjectUrl(result.blob);
+      if (!isActiveConv()) return;
+      const url = this._createObjectUrl(result.blob, convId);
       const assistantMessage = {
         role: 'assistant',
         content: '语音已生成',
@@ -1085,15 +1196,20 @@ export class App {
       this._updateContextInfo();
       this.sidebar.update();
     } catch (err) {
-      if (err.name !== 'AbortError') {
-        this.chat.showError(`Error: ${err.message}`);
-      } else {
-        this.chat.hideTypingIndicator();
+      if (isActiveConv()) {
+        if (err.name !== 'AbortError') {
+          this.chat.showError(`Error: ${err.message}`);
+        } else {
+          this.chat.hideTypingIndicator();
+        }
       }
     } finally {
-      this._abortController = null;
-      this.inputBar.setSending(false);
-      this.inputBar.focus();
+      if (this._abortController === controller) {
+        this._abortController = null;
+        this._activeRequestConvId = null;
+        this.inputBar.setSending(false);
+        this.inputBar.focus();
+      }
     }
   }
 
@@ -1182,8 +1298,11 @@ export class App {
     this.inputBar.setSending(true);
     this.chat.showTypingIndicator();
 
-    this._abortController = new AbortController();
-    const { signal } = this._abortController;
+    const controller = new AbortController();
+    this._abortController = controller;
+    this._activeRequestConvId = convId;
+    const { signal } = controller;
+    const isActiveConv = () => store.getCurrentConversationId() === convId && this._abortController === controller;
     const cfg = this._getApiConfig();
     const settings = store.getSettings();
 
@@ -1191,6 +1310,7 @@ export class App {
     let metrics = null;
     try {
       const transcript = await transcribeAudio(cfg.baseUrl, cfg.apiKey, model, audio.file, { signal });
+      if (!isActiveConv()) return;
 
       if (!instruction) {
         this.chat.hideTypingIndicator();
@@ -1220,9 +1340,12 @@ export class App {
         timestamp: new Date().toISOString(),
       };
 
+      // Exclude the placeholder audio-upload userMessage so we don't send two
+      // consecutive user messages (which strict chat templates reject).
       const currentConv = store.getCurrentConversation();
+      const priorMessages = (currentConv?.messages || []).filter(m => m.timestamp !== userMessage.timestamp);
       let apiMessages = [
-        ...formatMessagesForApi(currentConv.messages),
+        ...formatMessagesForApi(priorMessages),
         { role: 'user', content: followUpMessage.content },
       ];
 
@@ -1237,15 +1360,18 @@ export class App {
       for await (const chunk of streamCompletion(cfg.baseUrl, cfg.apiKey, model, apiMessages, {
         signal,
         onMetrics: (m) => { metrics = m; },
-        onProgress: (p) => this.chat.updateLiveMetrics(p),
+        onProgress: (p) => { if (isActiveConv()) this.chat.updateLiveMetrics(p); },
         ...store.getGenerationParameters(cfg.baseUrl, model),
         ...store.getThinkingParameters(),
         idleTimeoutMs: 60000,
         retries: 2,
       })) {
+        if (!isActiveConv()) break;
         fullText += chunk;
         this.chat.appendToAssistantMessage(chunk);
       }
+
+      if (!isActiveConv()) return;
 
       this.chat.finalizeAssistantMessage(fullText, model, metrics);
       const assistantMsg = {
@@ -1260,6 +1386,7 @@ export class App {
       this._updateContextInfo();
       this.sidebar.update();
     } catch (err) {
+      if (!isActiveConv()) return;
       if (err.name === 'AbortError' || err.name === 'TimeoutError') {
         // Preserve a partial follow-up on user stop or stream idle timeout.
         this.chat.finalizeAssistantMessage(fullText, model, metrics);
@@ -1283,9 +1410,12 @@ export class App {
         this.chat.showError(`Error: ${err.message}`);
       }
     } finally {
-      this._abortController = null;
-      this.inputBar.setSending(false);
-      this.inputBar.focus();
+      if (this._abortController === controller) {
+        this._abortController = null;
+        this._activeRequestConvId = null;
+        this.inputBar.setSending(false);
+        this.inputBar.focus();
+      }
     }
   }
 

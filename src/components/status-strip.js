@@ -42,6 +42,7 @@ export class StatusStrip {
   constructor() {
     this.el = null;
     this._timer = null;
+    this._pollingUrl = '';
     this._inFlight = false;
     this._values = null;
     this._peak = { npu: null, temp: null };
@@ -69,7 +70,6 @@ export class StatusStrip {
     this.el.innerHTML = this._template();
     this._bind();
     this._syncSettings();
-    this._start();
     return this.el;
   }
 
@@ -78,12 +78,14 @@ export class StatusStrip {
       <div class="status-strip-model flex items-center gap-1.5 shrink-0 min-w-0"></div>
       <span class="w-px h-3.5 bg-[var(--c-bd)] shrink-0 hidden sm:block"></span>
       <div class="status-strip-metrics flex items-center gap-3 min-w-0 overflow-x-auto basis-full md:basis-auto md:flex-1 order-last md:order-none">
-        ${this._chip('cpu', 'CPU', 'text-sky-600 dark:text-sky-400')}
-        ${this._chip('npu', 'NPU', 'text-violet-600 dark:text-violet-400', true)}
-        ${this._chip('cmm', 'CMM', 'text-emerald-600 dark:text-emerald-400')}
-        ${this._chip('os', 'OS', 'text-amber-600 dark:text-amber-400', false, 'hidden md:flex')}
-        ${this._chip('temp', 'SoC', 'text-rose-600 dark:text-rose-400', true)}
-        ${this._chip('ddr', 'DDR', 'text-sky-500 dark:text-sky-300', false, 'hidden lg:flex')}
+        <div class="status-strip-chips flex items-center gap-3">
+          ${this._chip('cpu', 'CPU', 'text-sky-600 dark:text-sky-400')}
+          ${this._chip('npu', 'NPU', 'text-violet-600 dark:text-violet-400', true)}
+          ${this._chip('cmm', 'CMM', 'text-emerald-600 dark:text-emerald-400')}
+          ${this._chip('os', 'OS', 'text-amber-600 dark:text-amber-400', false, 'hidden md:flex')}
+          ${this._chip('temp', 'SoC', 'text-rose-600 dark:text-rose-400', true)}
+          ${this._chip('ddr', 'DDR', 'text-sky-500 dark:text-sky-300', false, 'hidden lg:flex')}
+        </div>
         <button type="button" class="status-strip-setup hidden items-center gap-1 rounded-md border border-dashed border-[var(--c-bd)] px-2 py-0.5 text-[10px] text-[var(--c-tx3)] hover:text-[var(--c-tx2)] hover:bg-[var(--c-hi)] transition-colors" title="Configure a read-only tempmon/monitor URL">
           状态源未配置 · 设置
         </button>
@@ -101,7 +103,9 @@ export class StatusStrip {
   }
 
   _chip(key, label, colorClass, peak = false, extraClass = '') {
-    return `<span class="flex items-center gap-1 ${extraClass}" data-chip="${key}">
+    const responsiveAttr = extraClass ? ' data-responsive-hidden="1"' : '';
+    const displayClass = extraClass || 'flex';
+    return `<span class="items-center gap-1 ${displayClass}" data-chip="${key}"${responsiveAttr}>
       <span class="text-[10px] text-[var(--c-tx3)]">${label}</span>
       <span class="text-[11px] font-mono font-medium ${colorClass}" data-value="${key}">—</span>
       ${peak ? `<span class="text-[9px] font-mono text-[var(--c-tx3)]" data-peak="${key}"></span>` : ''}
@@ -139,6 +143,15 @@ export class StatusStrip {
     this._renderHeader();
     this._renderSourceState();
     this._renderValues();
+
+    const url = settings.deviceMetricsUrl;
+    if (!visible || !url || document.hidden) {
+      this._stop();
+      this._pollingUrl = '';
+    } else if (!this._timer || this._pollingUrl !== url) {
+      this._pollingUrl = url;
+      this._start();
+    }
   }
 
   _renderHeader() {
@@ -146,7 +159,12 @@ export class StatusStrip {
     if (!mount) return;
     const params = new URLSearchParams(window.location.search);
     const conv = store.getCurrentConversation();
-    const model = params.get('modelName') || shortModelName(conv?.model) || shortModelName(params.get('model'));
+    const activeEp = store.getActiveEndpoint();
+    const selectedModel = activeEp ? store.getCurrentModel(activeEp.baseUrl) : store.getCurrentModel();
+    const model = params.get('modelName')
+      || shortModelName(selectedModel)
+      || shortModelName(conv?.model)
+      || shortModelName(params.get('model'));
     const context = Number(params.get('ctx') || params.get('context')) || Number(store.getSettings().contextLimitTokens);
     const mtp = params.get('mtp');
     const reasoning = params.get('reasoning');
@@ -169,7 +187,19 @@ export class StatusStrip {
     const hasSource = Boolean(store.getSettings().deviceMetricsUrl);
     setup.classList.toggle('hidden', hasSource);
     setup.classList.toggle('flex', !hasSource);
-    metrics.querySelectorAll('[data-chip]').forEach(chip => chip.classList.toggle('hidden', !hasSource));
+    const chipsWrapper = metrics.querySelector('.status-strip-chips');
+    chipsWrapper?.classList.toggle('hidden', !hasSource);
+    chipsWrapper?.classList.toggle('flex', hasSource);
+    metrics.querySelectorAll('[data-chip]').forEach(chip => {
+      if (!hasSource) {
+        chip.classList.add('hidden');
+      } else if (chip.dataset.responsiveHidden) {
+        // Keep Tailwind responsive breakpoint classes (hidden md:flex / hidden lg:flex) intact
+        chip.classList.add('hidden');
+      } else {
+        chip.classList.remove('hidden');
+      }
+    });
     const live = this.el.querySelector('.status-strip-live');
     if (live) {
       live.classList.remove('bg-emerald-500', 'bg-amber-400', 'bg-rose-500', 'animate-pulse');
@@ -201,10 +231,12 @@ export class StatusStrip {
 
   _start() {
     this._stop();
-    if (!store.getSettings().deviceMetricsUrl) {
+    const settings = store.getSettings();
+    if (settings.showStatusStrip === false || !settings.deviceMetricsUrl) {
       this._renderSourceState();
       return;
     }
+    this._pollingUrl = settings.deviceMetricsUrl;
     this._refresh();
     this._timer = setInterval(() => this._refresh(), REFRESH_MS);
   }

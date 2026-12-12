@@ -895,39 +895,63 @@ export class InputBar {
     video.playsInline = true;
     video.preload = 'auto';
 
-    await new Promise((resolve, reject) => {
-      video.onloadedmetadata = () => resolve();
-      video.onerror = () => reject(new Error('failed to load video'));
-      setTimeout(() => reject(new Error('video metadata timeout')), 10000);
-    });
-
-    const duration = Number.isFinite(video.duration) ? video.duration : 0;
-    if (!duration || !video.videoWidth) throw new Error('video has no duration/dimensions');
-
-    const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
-    const w = Math.max(2, Math.round(video.videoWidth * scale));
-    const h = Math.max(2, Math.round(video.videoHeight * scale));
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d');
-
-    const frames = [];
-    for (let i = 0; i < count; i++) {
-      const t = Math.min(Math.max(0, duration - 0.05), (duration * (i + 0.5)) / count);
-      await new Promise((resolve) => {
-        const done = () => {
-          video.removeEventListener('seeked', done);
-          resolve();
+    let metaTimer = null;
+    let seekTimer = null;
+    try {
+      await new Promise((resolve, reject) => {
+        const cleanup = () => {
+          clearTimeout(metaTimer);
+          metaTimer = null;
+          video.onloadedmetadata = null;
+          video.onerror = null;
         };
-        video.addEventListener('seeked', done);
-        video.currentTime = t;
-        setTimeout(done, 3000);
+        video.onloadedmetadata = () => { cleanup(); resolve(); };
+        video.onerror = () => { cleanup(); reject(new Error('failed to load video')); };
+        metaTimer = setTimeout(() => { cleanup(); reject(new Error('video metadata timeout')); }, 10000);
       });
-      ctx.drawImage(video, 0, 0, w, h);
-      frames.push(canvas.toDataURL('image/jpeg', 0.85));
+
+      const duration = Number.isFinite(video.duration) ? video.duration : 0;
+      if (!duration || !video.videoWidth) throw new Error('video has no duration/dimensions');
+
+      const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
+      const w = Math.max(2, Math.round(video.videoWidth * scale));
+      const h = Math.max(2, Math.round(video.videoHeight * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('canvas 2d context unavailable');
+
+      const frames = [];
+      for (let i = 0; i < count; i++) {
+        const t = Math.min(Math.max(0, duration - 0.05), (duration * (i + 0.5)) / count);
+        await new Promise((resolve) => {
+          const done = () => {
+            clearTimeout(seekTimer);
+            seekTimer = null;
+            video.removeEventListener('seeked', done);
+            resolve();
+          };
+          video.addEventListener('seeked', done);
+          video.currentTime = t;
+          seekTimer = setTimeout(done, 3000);
+        });
+        ctx.drawImage(video, 0, 0, w, h);
+        frames.push(canvas.toDataURL('image/jpeg', 0.85));
+      }
+      return frames;
+    } finally {
+      clearTimeout(metaTimer);
+      clearTimeout(seekTimer);
+      video.onloadedmetadata = null;
+      video.onerror = null;
+      try { video.pause?.(); } catch {}
+      video.removeAttribute('src');
+      try { video.load?.(); } catch {}
+      if (typeof dataUrl === 'string' && dataUrl.startsWith('blob:')) {
+        try { URL.revokeObjectURL?.(dataUrl); } catch {}
+      }
     }
-    return frames;
   }
 
   _showVideoFrameHint(n, side = DEFAULT_VIDEO_FRAME_MAX_SIDE) {
@@ -957,9 +981,9 @@ export class InputBar {
 
   _handleMediaFile(file) {
     if (file.type.startsWith('image/')) {
-      this._handleImageFile(file);
+      this._handleImageFile(file).catch(err => console.warn('[image] failed to read file:', err?.message || err));
     } else if (file.type.startsWith('video/') && !this._drawMode) {
-      this._handleVideoFile(file);
+      this._handleVideoFile(file).catch(err => console.warn('[video] failed to read file:', err?.message || err));
     }
   }
 
@@ -1144,7 +1168,9 @@ export class InputBar {
         if (this._ttsMode || (!imageSupported && !this._drawMode)) return;
         e.preventDefault();
         const file = item.getAsFile();
-        if (file) await this._handleImageFile(file);
+        if (file) {
+          try { await this._handleImageFile(file); } catch (err) { console.warn('[image] paste failed:', err?.message || err); }
+        }
         break;
       }
       if (item.type.startsWith('video/')) {
@@ -1152,7 +1178,9 @@ export class InputBar {
         if (!videoSupported || this._drawMode || this._ttsMode) return;
         e.preventDefault();
         const file = item.getAsFile();
-        if (file) await this._handleVideoFile(file);
+        if (file) {
+          try { await this._handleVideoFile(file); } catch (err) { console.warn('[video] paste failed:', err?.message || err); }
+        }
         break;
       }
       if (item.type.startsWith('audio/')) {

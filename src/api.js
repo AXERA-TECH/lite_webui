@@ -138,10 +138,17 @@ async function submitAudioTextRequest(baseUrl, apiKey, model, file, endpoint, op
     throw new Error(errMsg);
   }
 
-  const payload = await res.json().catch(async () => {
-    const text = await res.text().catch(() => '');
-    return { text };
-  });
+  let payload;
+  if (typeof res.text === 'function') {
+    const rawText = await res.text();
+    try {
+      payload = JSON.parse(rawText);
+    } catch {
+      payload = { text: rawText };
+    }
+  } else {
+    payload = await res.json();
+  }
   const text = extractAudioText(payload);
   if (!text) throw new Error('Audio API returned an empty text result');
   return text;
@@ -328,174 +335,198 @@ export async function* streamCompletion(baseUrl, apiKey, model, messages, option
     else signal.addEventListener('abort', onUserAbort, { once: true });
   }
 
-  // Retry only the initial handshake (before streaming starts). Once the stream
-  // begins we cannot safely resume mid-stream.
-  let res = null;
-  let lastErr = null;
-  const attempts = Math.max(0, Math.round(retries)) + 1;
-  for (let i = 0; i < attempts; i++) {
-    if (ctl.signal.aborted) break;
-    try {
-      armIdle();
-      res = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(bodyObj),
-        signal: ctl.signal,
-      });
-      disarmIdle();
-      break;
-    } catch (err) {
-      disarmIdle();
-      lastErr = err;
-      if (ctl.signal.aborted || i === attempts - 1) break;
-      await new Promise((r) => setTimeout(r, 400 * (i + 1)));
-    }
-  }
-  if (!res) throw lastErr || new Error('Request failed');
+  function captureFinalMetrics(json) {
+    const usage = json?.usage && typeof json.usage === 'object' ? json.usage : null;
+    const timings = json?.timings && typeof json.timings === 'object' ? json.timings : null;
+    if ((!usage || !Object.keys(usage).length) && !timings) return;
 
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    let errMsg = `API error (${res.status})`;
-    try {
-      const json = JSON.parse(text);
-      errMsg = json.error?.message || errMsg;
-    } catch {
-      if (text) errMsg += ': ' + text.slice(0, 200);
+    // Merge incrementally so split SSE chunks (e.g. timings in one chunk and
+    // usage in another) preserve both prompt/completion tokens and timings.
+    const prev = serverUsage && typeof serverUsage === 'object' ? serverUsage : {};
+    const mergedTimings = {
+      ...(prev.timings || {}),
+      ...(usage?.timings && typeof usage.timings === 'object' ? usage.timings : {}),
+      ...(timings || {}),
+    };
+    const next = {
+      ...prev,
+      ...(usage || {}),
+    };
+    if (Object.keys(mergedTimings).length) {
+      next.timings = mergedTimings;
     }
-    throw new Error(errMsg);
+    serverUsage = next;
+    if (usage?.total_tokens != null) onUsage?.(usage);
   }
 
-  // Non-streaming fallback: some backends ignore stream=true and return a plain
-  // JSON object. Handle that instead of crashing on res.body === null.
-  if (!res.body) {
-    const json = await res.json().catch(() => null);
-    if (json) {
-      const content = json.choices?.[0]?.message?.content;
-      if (content) yield content;
-      captureFinalMetrics(json);
-    }
+  let metricsEmitted = false;
+  const emitMetrics = () => {
+    if (metricsEmitted) return;
+    metricsEmitted = true;
     if (onMetrics) {
       const metrics = extractServerMetrics(serverUsage);
       if (metrics) onMetrics(metrics);
     }
-    return;
-  }
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let reasoningOpen = false;
-
-  function captureFinalMetrics(json) {
-    const usage = json?.usage && typeof json.usage === 'object' ? json.usage : {};
-    const timings = json?.timings && typeof json.timings === 'object' ? json.timings : null;
-    if (!Object.keys(usage).length && !timings) return;
-
-    // Keep the public `usage` shape, but attach llama.cpp's top-level timings so
-    // extractServerMetrics can normalize both AXERA extensions and native fields.
-    serverUsage = timings
-      ? { ...usage, timings: { ...(usage.timings || {}), ...timings } }
-      : usage;
-    if (usage.total_tokens != null) onUsage?.(usage);
-  }
-
-  // Emit reasoning as an inline <think> block so the existing renderer folds it.
-  const emitDelta = (delta) => {
-    let out = '';
-    if (delta?.reasoning_content) {
-      if (!reasoningOpen) { reasoningOpen = true; out += '<think>'; }
-      out += delta.reasoning_content;
-    }
-    if (delta?.content) {
-      if (reasoningOpen) { reasoningOpen = false; out += '</think>'; }
-      out += delta.content;
-    }
-    return out;
   };
 
   try {
-    let streamDone = false;
-    while (true) {
-      armIdle();
-      const { done, value } = await reader.read();
-      if (done) break;
+    // Retry only the initial handshake (before streaming starts). Once the stream
+    // begins we cannot safely resume mid-stream.
+    let res = null;
+    let lastErr = null;
+    const attempts = Math.max(0, Math.round(retries)) + 1;
+    for (let i = 0; i < attempts; i++) {
+      if (ctl.signal.aborted) break;
+      try {
+        armIdle();
+        res = await fetch(url, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(bodyObj),
+          signal: ctl.signal,
+        });
+        disarmIdle();
+        break;
+      } catch (err) {
+        disarmIdle();
+        lastErr = err;
+        if (ctl.signal.aborted || i === attempts - 1) break;
+        await new Promise((r) => setTimeout(r, 400 * (i + 1)));
+      }
+    }
+    if (!res) throw lastErr || new Error('Request failed');
 
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop(); // keep incomplete line
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      let errMsg = `API error (${res.status})`;
+      try {
+        const json = JSON.parse(text);
+        errMsg = json.error?.message || errMsg;
+      } catch {
+        if (text) errMsg += ': ' + text.slice(0, 200);
+      }
+      throw new Error(errMsg);
+    }
 
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        if (!trimmed.startsWith('data: ')) continue;
+    // Non-streaming fallback: some backends ignore stream=true and return a plain
+    // JSON object. Handle that instead of crashing on res.body === null.
+    if (!res.body) {
+      const json = await res.json().catch(() => null);
+      if (json) {
+        const content = json.choices?.[0]?.message?.content;
+        if (content) yield content;
+        captureFinalMetrics(json);
+      }
+      emitMetrics();
+      return;
+    }
 
-        const data = trimmed.slice(6);
-        if (data === '[DONE]') { streamDone = true; break; }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let reasoningOpen = false;
+    let streamCompleted = false;
 
-        let json = null;
-        try {
-          json = JSON.parse(data);
-        } catch {
-          // ignore malformed SSE lines
-        }
-        if (json?.error) {
-          throw new Error(json.error.message || 'server stream error');
-        }
-        if (json) {
-          captureFinalMetrics(json);
-          if (json.timings && typeof json.timings === 'object') {
-            applyServerTimings(progress, json.timings, performance.now());
+    // Emit reasoning as an inline <think> block so the existing renderer folds it.
+    const emitDelta = (delta) => {
+      let out = '';
+      if (delta?.reasoning_content) {
+        if (!reasoningOpen) { reasoningOpen = true; out += '<think>'; }
+        out += delta.reasoning_content;
+      }
+      if (delta?.content) {
+        if (reasoningOpen) { reasoningOpen = false; out += '</think>'; }
+        out += delta.content;
+      }
+      return out;
+    };
+
+    try {
+      let streamDone = false;
+      while (true) {
+        armIdle();
+        const { done, value } = await reader.read();
+        if (done) { streamCompleted = true; break; }
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop(); // keep incomplete line
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          if (!trimmed.startsWith('data:')) continue;
+
+          const data = trimmed.slice(5).trimStart();
+          if (data === '[DONE]') { streamDone = true; break; }
+
+          let json = null;
+          try {
+            json = JSON.parse(data);
+          } catch {
+            // ignore malformed SSE lines
           }
-          const delta = json.choices?.[0]?.delta;
-          const text = emitDelta(delta);
-          if (text) {
-            noteClientChunk(progress, performance.now());
-            if (onProgress) onProgress(snapshotProgress(progress, performance.now()));
-            yield text;
+          if (json?.error) {
+            throw new Error(json.error.message || 'server stream error');
+          }
+          if (json) {
+            captureFinalMetrics(json);
+            if (json.timings && typeof json.timings === 'object') {
+              applyServerTimings(progress, json.timings, performance.now());
+            }
+            const delta = json.choices?.[0]?.delta;
+            const text = emitDelta(delta);
+            if (text) {
+              noteClientChunk(progress, performance.now());
+              if (onProgress) onProgress(snapshotProgress(progress, performance.now()));
+              yield text;
+            }
+          }
+        }
+        if (streamDone) break;
+      }
+
+      // flush any remaining buffer
+      const trimmedBuf = buffer.trim();
+      if (trimmedBuf.startsWith('data:')) {
+        const data = trimmedBuf.slice(5).trimStart();
+        if (data && data !== '[DONE]') {
+          let json = null;
+          try {
+            json = JSON.parse(data);
+          } catch { /* ignore */ }
+          if (json?.error) {
+            throw new Error(json.error.message || 'server stream error');
+          }
+          if (json) {
+            captureFinalMetrics(json);
+            if (json.timings && typeof json.timings === 'object') {
+              applyServerTimings(progress, json.timings, performance.now());
+            }
+            const delta = json.choices?.[0]?.delta;
+            const text = emitDelta(delta);
+            if (text) {
+              noteClientChunk(progress, performance.now());
+              if (onProgress) onProgress(snapshotProgress(progress, performance.now()));
+              yield text;
+            }
           }
         }
       }
-      if (streamDone) break;
-    }
-
-    // flush any remaining buffer
-    if (buffer.trim().startsWith('data: ')) {
-      const data = buffer.trim().slice(6);
-      if (data && data !== '[DONE]') {
-        let json = null;
-        try {
-          json = JSON.parse(data);
-        } catch { /* ignore */ }
-        if (json?.error) {
-          throw new Error(json.error.message || 'server stream error');
-        }
-        if (json) {
-          captureFinalMetrics(json);
-          if (json.timings && typeof json.timings === 'object') {
-            applyServerTimings(progress, json.timings, performance.now());
-          }
-          const delta = json.choices?.[0]?.delta;
-          const text = emitDelta(delta);
-          if (text) {
-            noteClientChunk(progress, performance.now());
-            if (onProgress) onProgress(snapshotProgress(progress, performance.now()));
-            yield text;
-          }
-        }
+      if (reasoningOpen) yield '</think>';
+    } finally {
+      if (!streamCompleted) {
+        try { await Promise.resolve(reader.cancel?.()).catch(() => {}); } catch {}
       }
+      try { reader.releaseLock?.(); } catch {}
+      // Emit whatever performance metrics the backend reported (normal end, early
+      // stop, or abort). The frontend never fabricates these — no server data,
+      // no metrics shown.
+      emitMetrics();
     }
-    if (reasoningOpen) yield '</think>';
   } finally {
     disarmIdle();
     if (signal) signal.removeEventListener('abort', onUserAbort);
-    // Emit whatever performance metrics the backend reported (normal end, early
-    // stop, or abort). The frontend never fabricates these — no server data,
-    // no metrics shown.
-    if (onMetrics) {
-      const metrics = extractServerMetrics(serverUsage);
-      if (metrics) onMetrics(metrics);
-    }
   }
 }
 
@@ -552,7 +583,7 @@ export async function generateImage(baseUrl, apiKey, model, prompt, options = {}
   }
   const json = await res.json();
   const items = json.data || [];
-  const cleanBase = String(baseUrl || '').replace(/\/+$/, '');
+  const cleanBase = String(baseUrl || '').trim().replace(/\/+$/, '').replace(/\/v1$/i, '');
   const images = items.map(item => {
     if (item.b64_json) return `data:image/png;base64,${item.b64_json}`;
     const url = item.url || null;
@@ -686,14 +717,18 @@ export async function* streamSpeech(baseUrl, apiKey, model, input, options = {})
   }
 
   const reader = res.body.getReader();
+  let streamCompleted = false;
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done) { streamCompleted = true; break; }
       if (value?.byteLength) yield value;
     }
   } finally {
-    reader.releaseLock?.();
+    if (!streamCompleted) {
+      try { await Promise.resolve(reader.cancel?.()).catch(() => {}); } catch {}
+    }
+    try { reader.releaseLock?.(); } catch {}
   }
 }
 
@@ -750,13 +785,18 @@ export function formatMessagesForApi(messages) {
     // For historical user messages: replace video_url parts with a text note so the
     // API payload stays small and uses only standard content types.
     const nImages = msg.content.filter(part => part?.type === 'image_url').length;
-    const content = (nImages > 2
-      // many images means sampled video frames: drop them from history to keep payloads small
-      ? [{ type: 'text', text: `[Video attachment: ${nImages} frames]` }]
-      : msg.content.map(part => {
-          if (part?.type === 'video_url') return { type: 'text', text: '[Video attachment]' };
-          return part;
-        }));
+    let content;
+    if (nImages > 2) {
+      // Many images means sampled video frames: drop them from history to keep payloads small,
+      // while preserving the user's text prompt.
+      const textParts = msg.content.filter(part => part?.type === 'text' && String(part.text || '').trim());
+      content = [...textParts, { type: 'text', text: `[Video attachment: ${nImages} frames]` }];
+    } else {
+      content = msg.content.map(part => {
+        if (part?.type === 'video_url') return { type: 'text', text: '[Video attachment]' };
+        return part;
+      });
+    }
     return { role: 'user', content };
   });
 }

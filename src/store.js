@@ -271,14 +271,22 @@ export const store = {
   },
 
   getCurrentConversationId() {
-    return localStorage.getItem(KEYS.CURRENT_CONV) || null;
+    try {
+      return localStorage.getItem(KEYS.CURRENT_CONV) || null;
+    } catch {
+      return null;
+    }
   },
 
   setCurrentConversationId(id) {
-    if (id) {
-      localStorage.setItem(KEYS.CURRENT_CONV, id);
-    } else {
-      localStorage.removeItem(KEYS.CURRENT_CONV);
+    try {
+      if (id) {
+        localStorage.setItem(KEYS.CURRENT_CONV, id);
+      } else {
+        localStorage.removeItem(KEYS.CURRENT_CONV);
+      }
+    } catch {
+      // Ignore storage errors in restricted environments
     }
   },
 
@@ -357,13 +365,21 @@ export const store = {
   },
 
   getActiveEndpointId() {
-    const saved = localStorage.getItem(KEYS.ACTIVE_ENDPOINT);
-    if (saved) return saved;
+    try {
+      const saved = localStorage.getItem(KEYS.ACTIVE_ENDPOINT);
+      if (saved) return saved;
+    } catch {
+      // Fall back to first endpoint
+    }
     return this.getEndpoints()[0]?.id || 'default';
   },
 
   setActiveEndpointId(id) {
-    localStorage.setItem(KEYS.ACTIVE_ENDPOINT, id);
+    try {
+      localStorage.setItem(KEYS.ACTIVE_ENDPOINT, id);
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
   },
 
   applyLaunchParameters(params = new URLSearchParams(window.location.search)) {
@@ -418,11 +434,17 @@ export const store = {
    * Ask the runtime for its real context window. llama-server exposes it at
    * /props -> default_generation_settings.n_ctx, which reflects the actual -c.
    */
-  async detectServerContext(baseUrl) {
-    const base = String(baseUrl || '').replace(/\/+$/, '');
+  async detectServerContext(baseUrl, apiKey = '') {
+    const raw = String(baseUrl || '').trim();
+    if (!raw) return null;
+    const base = normalizeBaseUrl(raw);
     if (!base) return null;
+    const key = apiKey || this.getEndpoints().find(ep => ep.baseUrl === base)?.apiKey || '';
+    const options = key
+      ? { cache: 'no-store', headers: { Authorization: `Bearer ${key}` } }
+      : { cache: 'no-store' };
     try {
-      const response = await fetch(`${base}/props`, { cache: 'no-store' });
+      const response = await fetch(`${base}/props`, options);
       if (!response.ok) return null;
       const payload = await response.json();
       const nCtx = Number(payload?.default_generation_settings?.n_ctx);
@@ -433,15 +455,21 @@ export const store = {
   },
 
   /** Whether the server's chat template understands reasoning_effort (null = unknown). */
-  async detectReasoningEffortSupport(baseUrl, modelId = '') {
-    const base = String(baseUrl || '').replace(/\/+$/, '');
+  async detectReasoningEffortSupport(baseUrl, modelId = '', apiKey = '') {
+    const raw = String(baseUrl || '').trim();
+    if (!raw) return null;
+    const base = normalizeBaseUrl(raw);
     if (!base) return null;
     // Router-mode servers expose per-model caps, so keep the model in the key.
     const cacheKey = `${base}|${modelId || ''}`;
     if (effortSupportCache.has(cacheKey)) return effortSupportCache.get(cacheKey);
+    const key = apiKey || this.getEndpoints().find(ep => ep.baseUrl === base)?.apiKey || '';
+    const options = key
+      ? { cache: 'no-store', headers: { Authorization: `Bearer ${key}` } }
+      : { cache: 'no-store' };
     let supported = null;
     try {
-      const response = await fetch(`${base}/props`, { cache: 'no-store' });
+      const response = await fetch(`${base}/props`, options);
       if (response.ok) {
         const payload = await response.json();
         const caps = payload?.chat_template_caps;
@@ -452,7 +480,8 @@ export const store = {
     } catch {
       supported = null;
     }
-    effortSupportCache.set(cacheKey, supported);
+    // Only cache definitive server answers so transient errors can be retried.
+    if (supported !== null) effortSupportCache.set(cacheKey, supported);
     return supported;
   },
 
@@ -505,7 +534,7 @@ export const store = {
     const prompts = this.getPrompts();
     const target = prompts.find((prompt) => prompt.id === id);
     if (!target || target.builtin) return false;
-    save(KEYS.PROMPTS, prompts.filter((prompt) => prompt.id !== id));
+    save(KEYS.PROMPTS, prompts.filter((prompt) => prompt.id !== id && !prompt.builtin));
     return true;
   },
 

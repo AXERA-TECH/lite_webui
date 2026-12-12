@@ -442,7 +442,9 @@ export class SettingsModal {
 
     this.el.querySelector('#settings-save').addEventListener('click', () => this._saveSettings());
     ['#settings-video-frames', '#settings-video-frame-side', '#settings-context-limit'].forEach((sel) => {
-      this.el.querySelector(sel)?.addEventListener('input', () => this._updateVideoTokenHint());
+      const el = this.el.querySelector(sel);
+      el?.addEventListener('input', () => this._updateVideoTokenHint());
+      el?.addEventListener('change', () => this._updateVideoTokenHint());
     });
     this.el.querySelector('#add-endpoint-btn').addEventListener('click', () => this._addEndpoint());
 
@@ -633,7 +635,10 @@ export class SettingsModal {
     // measured on AX8860: ~200 tokens for a 448px frame
     const perFrame = Math.max(50, Math.round(200 * (side / 448) ** 2));
     const total = frames * perFrame;
-    const ctx = store.getSettings().contextLimitTokens || DEFAULT_CONTEXT_LIMIT_TOKENS;
+    const domCtx = Number(this.el.querySelector('#settings-context-limit')?.value);
+    const ctx = (Number.isFinite(domCtx) && domCtx > 0)
+      ? domCtx
+      : (store.getSettings().contextLimitTokens || DEFAULT_CONTEXT_LIMIT_TOKENS);
     const pct = (total / ctx) * 100;
     const maxFrames = Math.max(1, Math.floor((ctx * 0.8) / perFrame));
 
@@ -725,12 +730,14 @@ export class SettingsModal {
     store.saveEndpoints(endpoints);
 
     const activeEp = store.getActiveEndpoint();
+    const prevSettings = store.getSettings();
+    const contextLimitChanged = contextLimitTokens !== prevSettings.contextLimitTokens;
     store.saveSettings({
-      ...store.getSettings(),
+      ...prevSettings,
       baseUrl: activeEp?.baseUrl || 'http://127.0.0.1:8000',
       apiKey: activeEp?.apiKey || '',
       contextLimitTokens,
-      contextLimitAuto: false,
+      contextLimitAuto: contextLimitChanged ? false : prevSettings.contextLimitAuto,
       contextResetThresholdPercent,
       deviceMetricsUrl,
       temperature,

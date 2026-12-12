@@ -52,7 +52,9 @@ export function pcmBytesToWavBlob(chunks = [], sampleRate = DEFAULT_TTS_PCM_SAMP
   const pcm = new Uint8Array(frameBytes);
   let copied = 0;
   for (const chunk of chunks) {
-    const source = new Uint8Array(chunk);
+    const source = ArrayBuffer.isView(chunk)
+      ? new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+      : new Uint8Array(chunk);
     const length = Math.min(source.length, frameBytes - copied);
     if (length > 0) {
       pcm.set(source.subarray(0, length), copied);
@@ -98,7 +100,8 @@ export class MicrophoneRecorder {
   }
 
   get duration() {
-    return this._samples / this.sampleRate;
+    const rate = this._context?.sampleRate || this.sampleRate;
+    return this._samples / rate;
   }
 
   async start() {
@@ -116,43 +119,49 @@ export class MicrophoneRecorder {
       },
     });
 
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextClass) throw new Error('Web Audio API is unavailable');
-    this._context = new AudioContextClass({ sampleRate: this.sampleRate });
-    await this._context.resume?.();
-    this._source = this._context.createMediaStreamSource(this._stream);
-    this._processor = this._context.createScriptProcessor(4096, 1, 1);
-    this._mute = this._context.createGain();
-    this._mute.gain.value = 0;
+    try {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) throw new Error('Web Audio API is unavailable');
+      this._context = new AudioContextClass({ sampleRate: this.sampleRate });
+      await this._context.resume?.();
+      this._source = this._context.createMediaStreamSource(this._stream);
+      this._processor = this._context.createScriptProcessor(4096, 1, 1);
+      this._mute = this._context.createGain();
+      this._mute.gain.value = 0;
 
-    this._processor.onaudioprocess = (event) => {
-      if (!this.recording) return;
-      const input = event.inputBuffer.getChannelData(0);
-      // ScriptProcessor reuses its internal buffer; copy before queueing.
-      this._chunks.push(input.slice());
-      this._samples += input.length;
-      const duration = this.duration;
-      if (this.onDuration && Math.floor(duration * 2) !== this._lastDurationReported) {
-        this._lastDurationReported = Math.floor(duration * 2);
-        this.onDuration(duration);
-      }
-    };
+      this._processor.onaudioprocess = (event) => {
+        if (!this.recording) return;
+        const input = event.inputBuffer.getChannelData(0);
+        // ScriptProcessor reuses its internal buffer; copy before queueing.
+        this._chunks.push(input.slice());
+        this._samples += input.length;
+        const duration = this.duration;
+        if (this.onDuration && Math.floor(duration * 2) !== this._lastDurationReported) {
+          this._lastDurationReported = Math.floor(duration * 2);
+          this.onDuration(duration);
+        }
+      };
 
-    this._source.connect(this._processor);
-    this._processor.connect(this._mute);
-    this._mute.connect(this._context.destination);
-    this.recording = true;
+      this._source.connect(this._processor);
+      this._processor.connect(this._mute);
+      this._mute.connect(this._context.destination);
+      this.recording = true;
+    } catch (err) {
+      this._release();
+      throw err;
+    }
   }
 
   async stop({ discard = false } = {}) {
     if (!this.recording) return null;
     this.recording = false;
 
+    const actualSampleRate = this._context?.sampleRate || this.sampleRate;
     const samples = discard ? null : joinFloat32Samples(this._chunks);
     this._release();
 
     if (discard || !samples?.length) return null;
-    const blob = floatSamplesToWav(samples, this.sampleRate);
+    const blob = floatSamplesToWav(samples, actualSampleRate);
     return new File([blob], `microphone-${Date.now()}.wav`, {
       type: 'audio/wav',
       lastModified: Date.now(),
@@ -182,12 +191,14 @@ export class PcmStreamPlayer {
     this.context = null;
     this._nextTime = 0;
     this._sources = new Set();
+    this._carry = null;
     this.bytes = 0;
   }
 
   async start() {
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
     if (!AudioContextClass) throw new Error('Web Audio API is unavailable');
+    this._carry = null;
     this.context = new AudioContextClass();
     await this.context.resume?.();
     this._nextTime = this.context.currentTime + 0.04;
@@ -195,12 +206,30 @@ export class PcmStreamPlayer {
 
   push(buffer) {
     if (!this.context) throw new Error('PCM player has not started');
-    const byteLength = Math.floor(buffer.byteLength / 2) * 2;
+    if (!buffer) return;
+    const incoming = ArrayBuffer.isView(buffer)
+      ? new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)
+      : new Uint8Array(buffer);
+    if (!incoming.byteLength) return;
+
+    let bytes;
+    if (this._carry !== null) {
+      bytes = new Uint8Array(1 + incoming.byteLength);
+      bytes[0] = this._carry;
+      bytes.set(incoming, 1);
+      this._carry = null;
+    } else {
+      bytes = incoming;
+    }
+
+    const byteLength = bytes.byteLength & ~1;
+    if (bytes.byteLength & 1) {
+      this._carry = bytes[bytes.byteLength - 1];
+    }
     if (!byteLength) return;
 
-    const input = new Uint8Array(buffer, 0, byteLength);
     const samples = new Float32Array(byteLength / 2);
-    const view = new DataView(input.buffer, input.byteOffset, byteLength);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, byteLength);
     for (let i = 0; i < samples.length; i++) {
       samples[i] = view.getInt16(i * 2, true) / 32768;
     }
@@ -234,6 +263,7 @@ export class PcmStreamPlayer {
       try { source.stop(); } catch {}
     }
     this._sources.clear();
+    this._carry = null;
     await this.context?.close?.();
     this.context = null;
     this._nextTime = 0;

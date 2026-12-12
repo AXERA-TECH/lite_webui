@@ -6,11 +6,24 @@ import { copyToClipboard } from '../clipboard.js';
 const MAX_VISIBLE = 50;
 
 function escapeHtml(str) {
-  return String(str)
+  return String(str ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function isSafeOpenUrl(url) {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (/^data:image\/(?:png|jpeg|jpg|gif|webp);base64,/i.test(trimmed)) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
 }
 
 function getTextContent(message) {
@@ -61,6 +74,9 @@ export class Chat {
     this._messages = [];
     this._offset = 0; // how many messages we've hidden
     this._streamingEl = null;
+    this._streamingRafId = null;
+    this._coalesceStreaming = typeof requestAnimationFrame === 'function'
+      && !(typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || ''));
     this._typingEl = null;
     this._errorEl = null;
     this._lightboxKeyHandler = null;
@@ -101,11 +117,13 @@ export class Chat {
   }
 
   loadConversation(conversation) {
+    this._cancelStreamingRender();
     this._clearLiveMetrics();
     this._liveProgress = null;
     this._messages = conversation?.messages || [];
     this._branches = Array.isArray(conversation?.branches) ? conversation.branches : [];
     this._streamingEl = null;
+    this._streamingThinkEl = null;
     this._typingEl = null;
     this._rerender();
   }
@@ -199,7 +217,7 @@ export class Chat {
             <div class="truncate text-[12px] text-[var(--c-tx2)]" title="${escapeHtml(documentMeta.fileName || 'Document')}">${escapeHtml(documentMeta.fileName || 'Document')}</div>
             <div class="text-[11px] text-[var(--c-tx3)]">
               ${[
-                documentMeta.kind?.toUpperCase(),
+                documentMeta.kind ? escapeHtml(documentMeta.kind.toUpperCase()) : '',
                 formatBytes(documentMeta.sizeBytes),
                 documentMeta.charCount ? `${documentMeta.charCount.toLocaleString()} chars` : '',
                 documentMeta.pages ? `${documentMeta.pages} pages` : '',
@@ -345,13 +363,15 @@ export class Chat {
                 fetchPromise = fetch(src, { mode: 'cors' });
               }
             } catch {
-              window.open(src, '_blank');
+              if (isSafeOpenUrl(src)) window.open(src, '_blank', 'noopener,noreferrer');
               return;
             }
             fetchPromise
               .then(r => { if (!r.ok) throw new Error('fetch failed'); return r.blob(); })
               .then(triggerDownload)
-              .catch(() => window.open(src, '_blank'));
+              .catch(() => {
+                if (isSafeOpenUrl(src)) window.open(src, '_blank', 'noopener,noreferrer');
+              });
           });
 
           const regenBtn = document.createElement('button');
@@ -762,11 +782,17 @@ export class Chat {
     return row;
   }
 
-  appendToAssistantMessage(chunk) {
-    if (!this._streamingEl) return;
-    this._streamingText = (this._streamingText || '') + chunk;
+  _cancelStreamingRender() {
+    if (this._streamingRafId != null) {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this._streamingRafId);
+      this._streamingRafId = null;
+    }
+  }
 
-    const { thinkText, mainText, inThink } = parseThinkStream(this._streamingText);
+  _renderStreamingContent() {
+    if (!this._streamingEl) return;
+
+    const { thinkText, mainText, inThink } = parseThinkStream(this._streamingText || '');
 
     // Create or update the think streaming block (skip if think text is only whitespace)
     if (thinkText.trim() || inThink) {
@@ -819,7 +845,25 @@ export class Chat {
     this._scrollToBottom();
   }
 
+  appendToAssistantMessage(chunk) {
+    if (!this._streamingEl) return;
+    this._streamingText = (this._streamingText || '') + chunk;
+
+    if (this._coalesceStreaming) {
+      if (this._streamingRafId == null) {
+        this._streamingRafId = requestAnimationFrame(() => {
+          this._streamingRafId = null;
+          this._renderStreamingContent();
+        });
+      }
+      return;
+    }
+
+    this._renderStreamingContent();
+  }
+
   finalizeAssistantMessage(fullText, model = '', metrics = null) {
+    this._cancelStreamingRender();
     if (!this._streamingEl) return;
 
     const liveProgress = this._liveProgress;
@@ -968,7 +1012,7 @@ export class Chat {
       downloadBtn.addEventListener('click', () => {
         const a = document.createElement('a');
         a.href = generatedAudio.url;
-        a.download = `speech-${(msg.timestamp || Date.now()).replace(/[^0-9]/g, '') || Date.now()}.${this._audioExtension(generatedAudio.contentType)}`;
+        a.download = `speech-${String(msg.timestamp || Date.now()).replace(/[^0-9]/g, '') || Date.now()}.${this._audioExtension(generatedAudio.contentType)}`;
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -1016,6 +1060,7 @@ export class Chat {
   showError(message) {
     const container = this.el.querySelector('#chat-messages');
     this.hideTypingIndicator();
+    this._cancelStreamingRender();
     this._clearLiveMetrics();
     if (this._streamingEl) {
       if (this._streamingThinkEl) {
@@ -1075,9 +1120,13 @@ export class Chat {
 
   clear() {
     this._closeLightbox();
+    this._cancelStreamingRender();
+    this._clearLiveMetrics();
+    this._liveProgress = null;
     this._messages = [];
     this._branches = [];
     this._streamingEl = null;
+    this._streamingThinkEl = null;
     this._streamingText = '';
     this._typingEl = null;
     this._errorEl = null;

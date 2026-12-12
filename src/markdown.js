@@ -77,8 +77,10 @@ renderer.code = function (code, lang, _escaped) {
   } catch {
     highlighted = escapeHtml(code);
   }
-  const langLabel = `<span class="code-lang-label">${lang || 'text'}</span>`;
-  return `<div class="code-block-wrapper"><div class="code-block-header">${langLabel}<button class="copy-btn" aria-label="Copy code">Copy</button></div><pre><code class="hljs language-${lang || 'plaintext'}">${highlighted}</code></pre></div>`;
+  const safeLang = escapeHtml(lang || 'text');
+  const safeLangClass = escapeHtml(lang || 'plaintext');
+  const langLabel = `<span class="code-lang-label">${safeLang}</span>`;
+  return `<div class="code-block-wrapper"><div class="code-block-header">${langLabel}<button class="copy-btn" aria-label="Copy code">Copy</button></div><pre><code class="hljs language-${safeLangClass}">${highlighted}</code></pre></div>`;
 };
 
 renderer.codespan = function (code) {
@@ -201,11 +203,186 @@ function _wrapLatexCmds(text) {
   });
 }
 
+const ALLOWED_HTML_TAGS = new Set([
+  'a', 'abbr', 'b', 'blockquote', 'br', 'button', 'caption', 'cite', 'code', 'col', 'colgroup',
+  'dd', 'del', 'details', 'dfn', 'div', 'dl', 'dt', 'em', 'figcaption', 'figure',
+  'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'i', 'img', 'input', 'ins', 'kbd', 'li', 'mark',
+  'ol', 'p', 'pre', 'q', 'rp', 'rt', 'ruby', 's', 'samp', 'small', 'span', 'strong', 'sub',
+  'summary', 'sup', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead', 'time', 'tr', 'u', 'ul',
+  'var', 'wbr',
+]);
+
+const ALLOWED_MATHML_TAGS = new Set([
+  'math', 'semantics', 'mrow', 'mi', 'mo', 'mn', 'msup', 'msub', 'msubsup', 'mfrac', 'msqrt',
+  'mroot', 'mtext', 'mspace', 'mstyle', 'mtable', 'mtr', 'mtd', 'mover', 'munder', 'munderover',
+  'mpadded', 'mphantom', 'menclose', 'mfenced', 'annotation',
+]);
+
+const ALLOWED_KATEX_SVG_TAGS = new Set([
+  'svg', 'path', 'line', 'rect', 'circle', 'g', 'defs', 'clippath', 'polygon', 'polyline', 'ellipse',
+]);
+
+const DROP_SUBTREE_TAGS = new Set([
+  'script', 'style', 'iframe', 'object', 'embed', 'form', 'link', 'meta', 'base',
+  'noscript', 'template', 'textarea', 'title', 'applet', 'frame', 'frameset', 'noembed', 'xmp',
+]);
+
+const ALLOWED_ATTRS = new Set([
+  'class', 'id', 'title', 'dir', 'lang', 'role', 'href', 'src', 'alt', 'target', 'rel',
+  'colspan', 'rowspan', 'align', 'valign', 'width', 'height', 'start', 'reversed', 'open',
+  'datetime', 'cite', 'loading', 'decoding', 'type', 'checked', 'disabled',
+  'aria-label', 'aria-hidden', 'aria-expanded', 'aria-selected', 'aria-describedby', 'aria-labelledby',
+]);
+
+const ALLOWED_KATEX_ATTRS = new Set([
+  'style', 'viewbox', 'preserveaspectratio', 'd', 'x', 'y', 'x1', 'y1', 'x2', 'y2',
+  'cx', 'cy', 'r', 'rx', 'ry', 'points', 'fill', 'stroke', 'stroke-width', 'transform',
+  'focusable', 'xmlns', 'encoding', 'display', 'mathvariant', 'stretchy', 'symmetric',
+  'lspace', 'rspace', 'minsize', 'maxsize', 'fence', 'separator', 'accent', 'movablelimits',
+  'columnalign', 'rowspacing', 'columnspacing', 'scriptlevel', 'displaystyle',
+]);
+
+function isSafeUrl(url, { allowDataImage = false, allowMailto = true } = {}) {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.replace(/[\u0000-\u001f\u007f]+/g, '').trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('#')) return true;
+  if (trimmed.startsWith('/')) return !trimmed.startsWith('//');
+  if (allowDataImage && /^data:image\/(?:png|jpeg|jpg|gif|webp);base64,[a-z0-9+/=\s]+$/i.test(trimmed)) {
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return true;
+    if (allowMailto && parsed.protocol === 'mailto:') return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function isSafeKatexStyle(style) {
+  if (typeof style !== 'string') return false;
+  return !/(?:expression\s*\(|javascript:|vbscript:|url\s*\(|@import|behavior\s*:|-moz-binding)/i.test(style);
+}
+
+function sanitizeNodeTree(root, inKatex = false, inCodeWrapper = false) {
+  const children = Array.from(root.childNodes);
+  for (const node of children) {
+    if (node.nodeType === 8) {
+      // Strip HTML comments
+      node.remove();
+      continue;
+    }
+    if (node.nodeType !== 1) continue;
+
+    const tag = node.tagName.toLowerCase();
+    const classList = typeof node.className === 'string' ? node.className.split(/\s+/) : [];
+    const nodeInKatex = inKatex || classList.includes('katex') || classList.includes('katex-display');
+    const nodeInCodeWrapper = inCodeWrapper || classList.includes('code-block-wrapper');
+
+    const isAllowedSvg = nodeInKatex && ALLOWED_KATEX_SVG_TAGS.has(tag);
+    const isAllowedMath = ALLOWED_MATHML_TAGS.has(tag);
+    const isAllowedHtml = ALLOWED_HTML_TAGS.has(tag);
+
+    if (DROP_SUBTREE_TAGS.has(tag) || (tag === 'svg' && !nodeInKatex)) {
+      node.remove();
+      continue;
+    }
+
+    if (!isAllowedHtml && !isAllowedMath && !isAllowedSvg) {
+      // Unwrap unknown non-dangerous tags after sanitizing children
+      sanitizeNodeTree(node, nodeInKatex, nodeInCodeWrapper);
+      while (node.firstChild) {
+        root.insertBefore(node.firstChild, node);
+      }
+      node.remove();
+      continue;
+    }
+
+    // Restrict <button> to our code block copy buttons only
+    if (tag === 'button' && !(nodeInCodeWrapper && classList.includes('copy-btn'))) {
+      node.remove();
+      continue;
+    }
+
+    // Restrict <input> to disabled GFM task-list checkboxes only
+    if (tag === 'input') {
+      if ((node.getAttribute('type') || '').toLowerCase() !== 'checkbox') {
+        node.remove();
+        continue;
+      }
+      node.setAttribute('disabled', '');
+    }
+
+    // Filter attributes against strict allowlist
+    for (const attr of Array.from(node.attributes)) {
+      const name = attr.name.toLowerCase();
+      const value = attr.value;
+
+      if (name.startsWith('on') || name === 'srcdoc' || name === 'formaction') {
+        node.removeAttribute(attr.name);
+        continue;
+      }
+
+      if (name === 'style') {
+        if (!(nodeInKatex && isSafeKatexStyle(value))) {
+          node.removeAttribute(attr.name);
+        }
+        continue;
+      }
+
+      const attrAllowed = ALLOWED_ATTRS.has(name) || ((nodeInKatex || isAllowedMath) && ALLOWED_KATEX_ATTRS.has(name));
+      if (!attrAllowed) {
+        node.removeAttribute(attr.name);
+        continue;
+      }
+
+      if (name === 'href') {
+        if (!isSafeUrl(value, { allowDataImage: false, allowMailto: true })) {
+          node.removeAttribute(attr.name);
+        }
+      } else if (name === 'src') {
+        if (!isSafeUrl(value, { allowDataImage: true, allowMailto: false })) {
+          node.removeAttribute(attr.name);
+        }
+      }
+    }
+
+    if (tag === 'a' && (node.getAttribute('target') || '').toLowerCase() === '_blank') {
+      const existing = (node.getAttribute('rel') || '').split(/\s+/).filter(Boolean);
+      const tokens = new Set(existing.map(t => t.toLowerCase()));
+      tokens.add('noopener');
+      tokens.add('noreferrer');
+      node.setAttribute('rel', [...tokens].join(' '));
+    }
+
+    sanitizeNodeTree(node, nodeInKatex, nodeInCodeWrapper);
+  }
+}
+
+export function sanitizeHtml(html) {
+  if (!html) return '';
+  const input = String(html);
+  if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+    const template = document.createElement('template');
+    template.innerHTML = input;
+    sanitizeNodeTree(template.content, false, false);
+    return template.innerHTML;
+  }
+  // Fallback when DOM is unavailable
+  return input
+    .replace(/<(script|style|iframe|object|embed|form|link|meta|base)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(script|style|iframe|object|embed|form|link|meta|base)\b[^>]*\/?>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/(href|src)\s*=\s*(["'])\s*(?:javascript|vbscript|data:text\/html)[^"']*\2/gi, '$1=""');
+}
+
 export function renderMarkdown(text) {
   if (!text) return '';
   try {
     const s = fixLiteralEscapes(String(text));
-    return marked.parse(String(wrapBareLaTeX(convertAltMathDelimiters(s))));
+    return sanitizeHtml(marked.parse(String(wrapBareLaTeX(convertAltMathDelimiters(s)))));
   } catch {
     return escapeHtml(String(text));
   }

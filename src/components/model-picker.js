@@ -2,6 +2,15 @@ import { store } from '../store.js';
 import { getCapabilities } from '../capabilities.js';
 import { icon } from '../icons.js';
 
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export class ModelPicker {
   constructor() {
     this.el = null;
@@ -32,7 +41,7 @@ export class ModelPicker {
 
     return `
       <button id="model-picker-btn" class="flex items-center gap-2 bg-[var(--c-top-el)] hover:bg-[var(--c-top-el-h)] border border-[var(--c-top-bd)] hover:border-[var(--c-bd-hi)] rounded-xl px-3 py-1.5 text-[13px] transition-all max-w-xs ${isPlaceholder ? 'text-[var(--c-tx3)]' : 'text-[var(--c-tx2)]'}" aria-haspopup="listbox" aria-expanded="false">
-        <span class="truncate model-name">${label}</span>
+        <span class="truncate model-name">${escapeHtml(label)}</span>
         <span class="flex items-center gap-1 model-badges">${badges}</span>
         <span class="flex-shrink-0 opacity-40">${icon('chevronDown')}</span>
       </button>
@@ -57,7 +66,7 @@ export class ModelPicker {
       .map(em => {
         const userCaps = store.getModelCapabilities(em.baseUrl);
         const header = multiEndpoint
-          ? `<div class="px-3 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--c-tx3)] border-b border-[var(--c-bd)] mb-0.5">${em.endpointName}</div>`
+          ? `<div class="px-3 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--c-tx3)] border-b border-[var(--c-bd)] mb-0.5">${escapeHtml(em.endpointName)}</div>`
           : '';
 
         const items = em.models.map(modelId => {
@@ -69,8 +78,8 @@ export class ModelPicker {
           ].filter(Boolean).join('');
 
           return `
-            <button class="w-full flex items-center justify-between gap-2 px-3 py-2.5 text-[13px] hover:bg-[var(--c-hi)] transition-all text-left ${active ? 'text-[var(--c-tx)] bg-[var(--c-hi)]' : 'text-[var(--c-tx2)]'}" role="option" aria-selected="${active}" data-model="${modelId}" data-endpoint-id="${em.endpointId}">
-              <span class="truncate">${modelId}</span>
+            <button class="w-full flex items-center justify-between gap-2 px-3 py-2.5 text-[13px] hover:bg-[var(--c-hi)] transition-all text-left ${active ? 'text-[var(--c-tx)] bg-[var(--c-hi)]' : 'text-[var(--c-tx2)]'}" role="option" aria-selected="${active}" data-model="${escapeHtml(modelId)}" data-endpoint-id="${escapeHtml(em.endpointId)}">
+              <span class="truncate">${escapeHtml(modelId)}</span>
               <span class="flex items-center gap-1 flex-shrink-0">${badges}</span>
             </button>
           `;

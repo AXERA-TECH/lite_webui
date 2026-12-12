@@ -74,7 +74,7 @@ async function extractPlainText(file, maxChars) {
   const raw = await blob.text();
   const result = clampText(cleanupText(raw), maxChars);
   if (!result.text) throw new Error('Document contains no readable text');
-  if (raw.length >= blob.size && file.size > blob.size) result.truncated = true;
+  if (file.size > blob.size) result.truncated = true;
   return result;
 }
 
@@ -87,35 +87,39 @@ async function extractPdf(file, maxChars) {
 
   const data = await file.arrayBuffer();
   const pdf = await pdfjs.getDocument({ data }).promise;
+  const numPages = pdf.numPages;
   const chunks = [];
   let length = 0;
   let pagesRead = 0;
 
-  for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
-    const page = await pdf.getPage(pageNumber);
-    const content = await page.getTextContent();
-    let pageText = '';
-    for (const item of content.items) {
-      if (typeof item?.str !== 'string') continue;
-      pageText += item.str;
-      pageText += item.hasEOL ? '\n' : ' ';
+  try {
+    for (let pageNumber = 1; pageNumber <= numPages; pageNumber++) {
+      const page = await pdf.getPage(pageNumber);
+      const content = await page.getTextContent();
+      let pageText = '';
+      for (const item of content.items) {
+        if (typeof item?.str !== 'string') continue;
+        pageText += item.str;
+        pageText += item.hasEOL ? '\n' : ' ';
+      }
+      pageText = cleanupText(pageText);
+      if (pageText) {
+        chunks.push(`[Page ${pageNumber}]\n${pageText}`);
+        length += pageText.length;
+        pagesRead = pageNumber;
+      }
+      page.cleanup?.();
+      if (length >= maxChars) break;
     }
-    pageText = cleanupText(pageText);
-    if (pageText) {
-      chunks.push(`[Page ${pageNumber}]\n${pageText}`);
-      length += pageText.length;
-      pagesRead = pageNumber;
-    }
-    page.cleanup?.();
-    if (length >= maxChars) break;
+  } finally {
+    await pdf.destroy?.();
   }
 
-  await pdf.destroy?.();
   const result = clampText(chunks.join('\n\n'), maxChars);
   if (!result.text) throw new Error('PDF contains no selectable text; scanned PDFs need an OCR model');
   return {
     ...result,
-    pages: pdf.numPages,
+    pages: numPages,
     pagesRead,
   };
 }
@@ -135,19 +139,31 @@ async function extractXlsx(file, maxChars) {
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(data);
   const chunks = [];
+  let totalChars = 0;
 
   for (const sheet of workbook.worksheets) {
+    if (totalChars >= maxChars) break;
     let sheetRows = [];
+    let sheetChars = 0;
     sheet.eachRow({ includeEmpty: false }, (row) => {
+      if (totalChars + sheetChars >= maxChars) return;
       const values = [];
       row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
         values[colNumber - 1] = formatExcelValue(cell.value);
       });
       while (values.length && String(values.at(-1)).trim() === '') values.pop();
-      if (values.length) sheetRows.push(values.join(','));
+      if (values.length) {
+        const line = values.join(',');
+        sheetRows.push(line);
+        sheetChars += line.length + 1;
+      }
     });
     sheetRows = sheetRows.filter(Boolean);
-    if (sheetRows.length) chunks.push(`[Sheet: ${sheet.name}]\n${sheetRows.join('\n')}`);
+    if (sheetRows.length) {
+      const block = `[Sheet: ${sheet.name}]\n${sheetRows.join('\n')}`;
+      chunks.push(block);
+      totalChars += block.length + 2;
+    }
   }
 
   const result = clampText(chunks.join('\n\n'), maxChars);
@@ -177,13 +193,15 @@ export async function extractDocumentText(file, { maxChars = 24000 } = {}) {
   }
 
   const ext = extensionFor(file);
+  const mimeType = String(file.type || '').split(';')[0].trim().toLowerCase();
   const limit = Math.max(1000, Math.round(Number(maxChars) || 24000));
   let result;
   let kind = ext || 'document';
 
-  if (TEXT_EXTENSIONS.has(ext)) {
+  if (TEXT_EXTENSIONS.has(ext) || TEXT_MIME_TYPES.has(mimeType) || mimeType.startsWith('text/')) {
+    kind = ext || mimeType.replace(/^text\//, '') || 'text';
     result = await extractPlainText(file, limit);
-  } else if (ext === 'pdf' || file.type === 'application/pdf') {
+  } else if (ext === 'pdf' || mimeType === 'application/pdf') {
     kind = 'pdf';
     result = await extractPdf(file, limit);
   } else if (ext === 'docx') {
