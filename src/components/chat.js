@@ -101,6 +101,8 @@ export class Chat {
   }
 
   loadConversation(conversation) {
+    this._clearLiveMetrics();
+    this._liveProgress = null;
     this._messages = conversation?.messages || [];
     this._branches = Array.isArray(conversation?.branches) ? conversation.branches : [];
     this._streamingEl = null;
@@ -653,7 +655,111 @@ export class Chat {
     this._streamingEl = bubble;
     this._streamingThinkEl = null;
     this._streamingText = '';
+    this._startLiveMetrics(msgDiv);
     return bubble;
+  }
+
+  // ── Live throughput row (shown while the response streams) ────────────────
+  // Displays the server-reported per-token timings (`timings_per_token`) as a
+  // rolling decode speed plus an instantaneous per-token latency. When the
+  // backend does not report per-token timings, a client-measured estimate is
+  // shown instead and marked with `~` / "measured".
+  _startLiveMetrics(container) {
+    this._clearLiveMetrics();
+    const row = document.createElement('div');
+    row.className = 'mt-1.5 flex items-center gap-2 flex-wrap';
+    row.dataset.state = 'live';
+    // The chat log is aria-live; the numeric readout would be announced on
+    // every token, so keep it out of the live region.
+    row.setAttribute('aria-live', 'off');
+    row.innerHTML = `
+      <span class="inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-[var(--c-tx3)]" title="Live throughput during generation">
+        <span class="live-dot"></span><span>live</span>
+      </span>
+      <span class="live-pills inline-flex items-center gap-2 flex-wrap"></span>
+    `;
+    container.appendChild(row);
+    this._liveMetricsEl = row;
+    this._liveMetricsAt = 0;
+    this._liveMetricsStartedAt = performance.now();
+    // Tick the elapsed pill even while waiting for the first token (prefill).
+    this._liveMetricsTimer = setInterval(() => this._renderLiveMetrics(), 100);
+    this._renderLiveMetrics(true);
+  }
+
+  _clearLiveMetrics() {
+    if (this._liveMetricsTimer) clearInterval(this._liveMetricsTimer);
+    this._liveMetricsTimer = null;
+    this._liveMetricsEl?.remove();
+    this._liveMetricsEl = null;
+  }
+
+  _pill(svg, text, title) {
+    return `<span class="inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-[var(--c-tx3)] border border-[var(--c-bd)] rounded-lg px-2.5 py-1" title="${escapeHtml(title)}">${svg}<span>${escapeHtml(text)}</span></span>`;
+  }
+
+  _livePillsHtml(progress, elapsedMs) {
+    const p = progress || {};
+    const server = p.source === 'server';
+    const pills = [];
+
+    if (elapsedMs != null) {
+      pills.push(this._pill(icon('clock'), formatTtft(elapsedMs), 'Elapsed since the request started'));
+    }
+    if (p.ttftMs != null) {
+      pills.push(this._pill(
+        icon('zap'),
+        `TTFT ${formatTtft(p.ttftMs)}`,
+        server ? 'Time to first token — reported by backend' : 'Time to first token — client-measured',
+      ));
+    }
+    if (p.decodeTps != null) {
+      pills.push(this._pill(
+        icon('gauge'),
+        `decode ${server ? '' : '~'}${formatTps(p.decodeTps)}`,
+        server
+          ? 'Decode speed (rolling window) — reported by backend'
+          : 'Decode speed estimate — client-measured',
+      ));
+    }
+    if (p.instantMs != null) {
+      pills.push(this._pill('', `${p.instantMs.toFixed(1)} ms/tok`, 'Instantaneous per-token latency — reported by backend'));
+    }
+    if (p.completionTokens != null) {
+      pills.push(this._pill('', `out ${p.completionTokens}`, 'Tokens generated so far — reported by backend'));
+    }
+    return pills.join('');
+  }
+
+  _renderLiveMetrics(force = false) {
+    const row = this._liveMetricsEl;
+    if (!row) return;
+    const now = performance.now();
+    if (!force && now - (this._liveMetricsAt || 0) < 100) return;
+    this._liveMetricsAt = now;
+
+    const startedAt = this._liveProgress?.startedAt ?? this._liveMetricsStartedAt ?? now;
+    const elapsed = Math.max(0, now - startedAt);
+    const target = row.querySelector('.live-pills');
+    if (target) target.innerHTML = this._livePillsHtml(this._liveProgress, elapsed);
+  }
+
+  updateLiveMetrics(progress) {
+    // Called before startAssistantMessage() on the first chunk; keep the
+    // snapshot so the row can render it as soon as it exists.
+    this._liveProgress = progress;
+    if (this._liveMetricsEl) this._renderLiveMetrics(true);
+  }
+
+  _buildMeasuredRow(progress) {
+    if (!progress) return null;
+    const row = document.createElement('div');
+    row.className = 'mt-1.5 flex items-center gap-2 flex-wrap';
+    row.innerHTML = `
+      <span class="inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-[var(--c-tx3)]" title="Client-measured — the backend did not report per-token timings">measured</span>
+      ${this._livePillsHtml(progress, progress.elapsedMs)}
+    `;
+    return row;
   }
 
   appendToAssistantMessage(chunk) {
@@ -716,6 +822,9 @@ export class Chat {
   finalizeAssistantMessage(fullText, model = '', metrics = null) {
     if (!this._streamingEl) return;
 
+    const liveProgress = this._liveProgress;
+    this._clearLiveMetrics();
+
     const msgDiv = this._streamingEl.parentNode;
     const { thinkText, mainText } = parseThinkStream(fullText);
 
@@ -769,7 +878,14 @@ export class Chat {
     }
 
     const metricsRow = this._buildMetricsRow(metrics);
-    if (metricsRow) msgDiv.appendChild(metricsRow);
+    if (metricsRow) {
+      msgDiv.appendChild(metricsRow);
+    } else if (liveProgress && (liveProgress.decodeTps != null || liveProgress.completionTokens)) {
+      // The backend never reported usage: keep what was measured live, clearly
+      // labelled as client-measured.
+      msgDiv.appendChild(this._buildMeasuredRow(liveProgress));
+    }
+    this._liveProgress = null;
 
     this._scrollToBottom();
   }
@@ -900,6 +1016,7 @@ export class Chat {
   showError(message) {
     const container = this.el.querySelector('#chat-messages');
     this.hideTypingIndicator();
+    this._clearLiveMetrics();
     if (this._streamingEl) {
       if (this._streamingThinkEl) {
         this._streamingThinkEl.remove();

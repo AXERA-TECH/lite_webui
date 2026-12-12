@@ -569,7 +569,11 @@ describe('chat generation request whitelist', () => {
     }));
     try {
       for await (const _ of streamCompletion('http://fixture', '', 'real-model', [])) {}
-      expect(bodies[0]).toEqual({ model: 'real-model', messages: [], stream: true, stream_options: { include_usage: true } });
+      expect(bodies[0]).toEqual({
+        model: 'real-model', messages: [], stream: true,
+        stream_options: { include_usage: true },
+        timings_per_token: true, // enables live per-token timings from llama.cpp
+      });
       for await (const _ of streamCompletion('http://fixture', '', 'real-model', [], {
         temperature: 0, topP: 0, seed: 0, topK: 0, minP: 0, maxTokens: 10,
         enableThinking: false, stop: ['END'], repetitionPenalty: 1.1,
@@ -625,5 +629,88 @@ describe('chat generation request whitelist', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+// ─── live progress ───────────────────────────────────────────────────────────
+
+describe('streamCompletion – live progress', () => {
+  it('requests per-token timings and reports server-side speed while streaming', async () => {
+    const captured = {};
+    const sseChunks = [
+      'data: ' + JSON.stringify({
+        choices: [{ delta: { content: '你' } }],
+        timings: { prompt_ms: 40, prompt_per_second: 700, predicted_n: 1, predicted_ms: 0 },
+      }) + '\n\n',
+      'data: ' + JSON.stringify({
+        choices: [{ delta: { content: '好' } }],
+        timings: { prompt_ms: 40, prompt_per_second: 700, predicted_n: 2, predicted_ms: 10 },
+      }) + '\n\n',
+      'data: ' + JSON.stringify({
+        choices: [],
+        usage: { prompt_tokens: 20, completion_tokens: 2, total_tokens: 22 },
+        timings: { prompt_ms: 40, prompt_per_second: 700, predicted_n: 2, predicted_ms: 10 },
+      }) + '\n\n',
+      'data: [DONE]\n\n',
+    ];
+    let idx = 0;
+    const reader = {
+      read: vi.fn(async () =>
+        idx >= sseChunks.length
+          ? { done: true }
+          : { done: false, value: new TextEncoder().encode(sseChunks[idx++]) }
+      ),
+    };
+    vi.stubGlobal('fetch', vi.fn(async (url, opts) => {
+      captured.body = opts?.body;
+      return { ok: true, body: { getReader: () => reader } };
+    }));
+
+    const updates = [];
+    for await (const _chunk of streamCompletion('http://a.local', '', 'model', [], {
+      onProgress: (p) => updates.push(p),
+    })) {
+      // drain
+    }
+
+    expect(JSON.parse(captured.body).timings_per_token).toBe(true);
+    expect(updates.length).toBeGreaterThan(0);
+    const last = updates[updates.length - 1];
+    expect(last.source).toBe('server');
+    expect(last.ttftMs).toBe(40);
+    expect(last.decodeTps).toBeCloseTo(100, 5);
+    expect(last.instantMs).toBeCloseTo(10, 5);
+    expect(last.completionTokens).toBe(2);
+    vi.unstubAllGlobals();
+  });
+
+  it('marks progress as client-measured when the backend sends no per-token timings', async () => {
+    const sseChunks = [
+      'data: {"choices":[{"delta":{"content":"hello"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":" world"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ];
+    let idx = 0;
+    const reader = {
+      read: vi.fn(async () =>
+        idx >= sseChunks.length
+          ? { done: true }
+          : { done: false, value: new TextEncoder().encode(sseChunks[idx++]) }
+      ),
+    };
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, body: { getReader: () => reader } })));
+
+    const updates = [];
+    for await (const _chunk of streamCompletion('http://a.local', '', 'model', [], {
+      onProgress: (p) => updates.push(p),
+    })) {
+      // drain
+    }
+
+    expect(updates.length).toBe(2);
+    expect(updates[0].source).toBe('client');
+    expect(updates[0].completionTokens).toBe(1);
+    expect(updates[1].completionTokens).toBe(2);
+    vi.unstubAllGlobals();
   });
 });

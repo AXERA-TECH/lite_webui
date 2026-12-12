@@ -1,4 +1,10 @@
 import { buildGenerationRequestParameters } from './generation-parameters.js';
+import {
+  createStreamProgress,
+  applyServerTimings,
+  noteClientChunk,
+  snapshotProgress,
+} from './stream-progress.js';
 
 const DEV_PROXY_BASE = '/lw-proxy';
 const NON_ASCII_TOKEN_ESTIMATE = 1;
@@ -285,17 +291,22 @@ export function formatTps(tps) {
 
 export async function* streamCompletion(baseUrl, apiKey, model, messages, options = {}) {
   const {
-    onUsage, onMetrics, signal,
+    onUsage, onMetrics, onProgress, signal,
     idleTimeoutMs = 0, retries = 0,
   } = options;
   const { urlBase, headers } = buildRequestConfig(baseUrl, apiKey);
   const url = `${urlBase}${apiEndpointPath(baseUrl, '/chat/completions')}`;
 
   let serverUsage = null;
+  const progress = createStreamProgress();
 
   const bodyObj = {
     ...buildGenerationRequestParameters(options),
     model, messages, stream: true, stream_options: { include_usage: true },
+    // Ask llama.cpp to include cumulative timings in every streamed chunk so
+    // the UI can show live decode speed. Backends that don't know the field
+    // ignore it, and the UI falls back to a labelled client-side estimate.
+    timings_per_token: true,
   };
 
   // Internal controller: combines the caller's abort signal with an idle timeout.
@@ -433,9 +444,16 @@ export async function* streamCompletion(baseUrl, apiKey, model, messages, option
         }
         if (json) {
           captureFinalMetrics(json);
+          if (json.timings && typeof json.timings === 'object') {
+            applyServerTimings(progress, json.timings, performance.now());
+          }
           const delta = json.choices?.[0]?.delta;
           const text = emitDelta(delta);
-          if (text) yield text;
+          if (text) {
+            noteClientChunk(progress, performance.now());
+            if (onProgress) onProgress(snapshotProgress(progress, performance.now()));
+            yield text;
+          }
         }
       }
       if (streamDone) break;
@@ -454,9 +472,16 @@ export async function* streamCompletion(baseUrl, apiKey, model, messages, option
         }
         if (json) {
           captureFinalMetrics(json);
+          if (json.timings && typeof json.timings === 'object') {
+            applyServerTimings(progress, json.timings, performance.now());
+          }
           const delta = json.choices?.[0]?.delta;
           const text = emitDelta(delta);
-          if (text) yield text;
+          if (text) {
+            noteClientChunk(progress, performance.now());
+            if (onProgress) onProgress(snapshotProgress(progress, performance.now()));
+            yield text;
+          }
         }
       }
     }

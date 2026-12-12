@@ -555,6 +555,7 @@ export class App {
       for await (const chunk of streamCompletion(cfg.baseUrl, cfg.apiKey, model, apiMessages, {
         signal,
         onMetrics: (m) => { metrics = m; },
+        onProgress: (p) => this.chat.updateLiveMetrics(p),
         ...store.getGenerationParameters(cfg.baseUrl, model),
         ...store.getThinkingParameters(),
         idleTimeoutMs: 60000,
@@ -1236,6 +1237,7 @@ export class App {
       for await (const chunk of streamCompletion(cfg.baseUrl, cfg.apiKey, model, apiMessages, {
         signal,
         onMetrics: (m) => { metrics = m; },
+        onProgress: (p) => this.chat.updateLiveMetrics(p),
         ...store.getGenerationParameters(cfg.baseUrl, model),
         ...store.getThinkingParameters(),
         idleTimeoutMs: 60000,

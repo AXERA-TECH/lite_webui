@@ -208,7 +208,7 @@ a reverse proxy is not required for this layout.
 | Speech output | Generate speech; VoxCPM2 PCM can stream while playing | `/v1/audio/speech` |
 | Productivity | Search conversations, save prompts, edit and rerun, switch branches | Local browser data |
 | Diagnostics | Check endpoint health and AX8860 board state | `/v1/models`, optional metrics API |
-| Performance | Show TTFT, prefill, decode, and token counts reported by the backend | Streaming response metadata |
+| Performance | Show TTFT, prefill, decode, and token counts reported by the backend; live decode speed while streaming | Streaming response metadata (`timings_per_token`) |
 
 ## Continuous integration
 
@@ -525,10 +525,45 @@ new prefilled tokens
 output tokens
 ```
 
-Metrics are shown only when the backend reports them. The UI does not replace
-them with client-side timing.
+Metrics are shown only when the backend reports them. The final metrics row is
+never replaced with client-side timing.
 
-Supported sources:
+### Live metrics while streaming
+
+A response can take minutes, so waiting for the final row is not enough. While
+the response streams, Lite WebUI shows a live row under the message:
+
+```text
+● live   2.24 s   TTFT 33 ms   decode 127 tok/s   7.5 ms/tok   out 274
+```
+
+- `decode` is a rolling average over the last ~64 generated tokens.
+- `7.5 ms/tok` is the instantaneous per-token latency (average of the last 3
+  tokens), so slow spots in the middle of a long answer are visible.
+- `out` is the number of tokens generated so far.
+
+The request sets `timings_per_token: true`. llama.cpp (including the AXERA
+builds) then includes cumulative `timings` in every streamed chunk:
+
+```json
+{
+  "timings": {
+    "prompt_n": 27,
+    "prompt_ms": 36.952,
+    "prompt_per_second": 730.678,
+    "predicted_n": 5,
+    "predicted_ms": 32.109,
+    "predicted_per_second": 124.576
+  }
+}
+```
+
+The UI diffs the cumulative `predicted_n` / `predicted_ms` counters between
+chunks, so the live numbers are measured on the server, not in the browser.
+Backends that ignore the field keep working: the row then shows a client-side
+estimate marked with `~` and the word `measured` after the response ends.
+
+Supported sources for the final row:
 
 ### AXERA extension fields on `usage`
 
