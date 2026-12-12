@@ -45,6 +45,12 @@ jobs:
             exit 1
           fi
 
+      - name: Check CHANGELOG matches VERSION
+        run: |
+          set -euo pipefail
+          version="$(cat VERSION)"
+          grep -F "## [${version}]" CHANGELOG.md
+
       - name: Reject internal network addresses
         run: |
           set -euo pipefail

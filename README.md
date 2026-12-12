@@ -687,6 +687,10 @@ npm run build
 Development mode includes a local CORS proxy. Production deployments need the
 model API, a reverse proxy, or same-origin hosting to provide CORS headers.
 
+## Changelog
+
+Release notes live in [CHANGELOG.md](CHANGELOG.md).
+
 ## License
 
 See the license file in this repository.
