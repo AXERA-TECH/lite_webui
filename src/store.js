@@ -37,8 +37,6 @@ const DEFAULT_SETTINGS = {
   videoFrameMaxSide: 448,
   // 0 = auto: sized from the model context window.
   documentMaxChars: 0,
-  // Stop streaming automatically when the model falls into a repetition loop
-  autoStopRepetition: true,
   // VoxCPM2-style raw PCM streaming. Non-streaming WAV remains the fallback.
   streamTTS: true,
   // Thinking controls: 'off' is the product default; 'auto' sends nothing.
@@ -71,6 +69,12 @@ const DEFAULT_PROMPTS = [
     id: 'builtin-refactor',
     name: 'Refactor plan',
     content: 'Refactor the following implementation. Preserve behavior, explain the design tradeoffs, and provide the complete refactored version plus tests you would add.',
+    builtin: true,
+  },
+  {
+    id: 'builtin-maclaurin-spec',
+    name: 'Maclaurin series (Spec Decode)',
+    content: 'Derive the Maclaurin series up to the x^7 term for e^x, sin(x), cos(x), and ln(1+x) step by step, then use them to evaluate lim_{x->0} (sin(x) - x + x^3/6) / x^5.',
     builtin: true,
   },
 ];
@@ -132,7 +136,6 @@ function normalizeSettings(settings = {}) {
     ? Math.min(32, Math.round(videoFrames))
     : DEFAULT_SETTINGS.videoFrames;
 
-  merged.autoStopRepetition = merged.autoStopRepetition !== false;
   merged.streamTTS = merged.streamTTS !== false;
   merged.thinkingMode = normalizeThinkingMode(merged.thinkingMode);
   merged.reasoningEffort = normalizeReasoningEffort(merged.reasoningEffort);

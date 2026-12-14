@@ -167,13 +167,6 @@ export class SettingsModal {
             <section class="border-t border-[var(--c-bd)] pt-6">
               <h3 class="text-[11px] font-semibold text-[var(--c-tx3)] uppercase tracking-widest mb-3">Conversation Settings</h3>
               <div class="space-y-3">
-                <label class="flex items-start gap-2.5 cursor-pointer select-none">
-                  <input id="settings-auto-stop" type="checkbox" class="mt-0.5 accent-[var(--c-tx)]" />
-                  <span class="text-xs text-[var(--c-tx2)]">
-                    Auto-stop on repetition
-                    <span class="block text-[var(--c-tx3)]">Stops the stream when the model repeats the same chunk 4+ times.</span>
-                  </span>
-                </label>
                 <div>
                   <label class="block text-xs text-[var(--c-tx3)] mb-1.5" for="settings-system-prompt">System Prompt</label>
                   <textarea id="settings-system-prompt" rows="4" class="w-full bg-[var(--c-sf)] border border-[var(--c-bd)] rounded-lg px-3 py-2 text-sm text-[var(--c-tx)] placeholder-[var(--c-txph)] focus:outline-none focus:border-[var(--c-bd-hi)] transition-colors" placeholder="Optional system prompt prepended to every request"></textarea>
@@ -471,7 +464,6 @@ export class SettingsModal {
       settings.maxTokens ?? '';
     this.el.querySelector('#settings-system-prompt').value =
       settings.systemPrompt || '';
-    this.el.querySelector('#settings-auto-stop').checked = settings.autoStopRepetition !== false;
     this.el.querySelector('#settings-stream-tts').checked = settings.streamTTS !== false;
     this.el.querySelector('#settings-video-frames').value = settings.videoFrames ?? 8;
     this.el.querySelector('#settings-video-frame-side').value = settings.videoFrameMaxSide ?? 448;
@@ -713,7 +705,6 @@ export class SettingsModal {
     const systemPrompt = this.el.querySelector('#settings-system-prompt').value.trim();
     const { temperature = null, topP = null, maxTokens = null } = globalResult.values;
 
-    const autoStopRepetition = this.el.querySelector('#settings-auto-stop').checked;
     const streamTTS = this.el.querySelector('#settings-stream-tts').checked;
     const deviceMetricsUrl = this.el.querySelector('#settings-device-metrics-url').value.trim();
     const rawVideoFrames = Number(this.el.querySelector('#settings-video-frames').value);
@@ -747,7 +738,6 @@ export class SettingsModal {
       videoFrames,
       videoFrameMaxSide,
       documentMaxChars,
-      autoStopRepetition,
       streamTTS,
     });
 

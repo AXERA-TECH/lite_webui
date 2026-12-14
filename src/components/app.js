@@ -6,7 +6,6 @@ import {
   generateImage,
   generateSpeech,
   streamSpeech,
-  isRepeatingOutput,
 } from '../api.js';
 import { estimateThreadTokens, resolveContextConfig } from '../context.js';
 import { formatDocumentForModel } from '../documents.js';
@@ -624,9 +623,6 @@ export class App {
     let started = false;
     let fullText = '';
     let metrics = null;
-    let autoStopped = false;
-    let lastRepCheckLen = 0;
-    const autoStopRepetition = settings.autoStopRepetition !== false;
     try {
       for await (const chunk of streamCompletion(cfg.baseUrl, cfg.apiKey, model, apiMessages, {
         signal,
@@ -644,15 +640,6 @@ export class App {
         }
         fullText += chunk;
         this.chat.appendToAssistantMessage(chunk);
-        // Throttle the (non-trivial) repetition check to every ~64 new chars.
-        if (autoStopRepetition && fullText.length - lastRepCheckLen >= 64) {
-          lastRepCheckLen = fullText.length;
-          if (isRepeatingOutput(fullText)) {
-            autoStopped = true;
-            controller.abort();
-            break;
-          }
-        }
       }
 
       if (!isActiveConv()) return;
@@ -660,10 +647,6 @@ export class App {
       if (!started) this.chat.startAssistantMessage();
 
       // Finalize
-      if (autoStopped) {
-        fullText += '\n\n_(检测到重复输出，已自动停止)_';
-        this.chat.appendToAssistantMessage('\n\n_(检测到重复输出，已自动停止)_');
-      }
       this.chat.finalizeAssistantMessage(fullText, model, metrics);
       const assistantMsg = {
         role: 'assistant',

@@ -33,6 +33,7 @@ describe('Prompt Library', () => {
 
     bar._togglePromptPanel(true);
     expect(bar.el.querySelector('#prompt-list').textContent).toContain('Code review');
+    expect(bar.el.querySelector('#prompt-list').textContent).toContain('Maclaurin series (Spec Decode)');
 
     bar.el.querySelector('#message-input').value = 'Summarize this AXERA benchmark table.';
     bar.el.querySelector('#prompt-name-input').value = 'Benchmark summary';

@@ -12,6 +12,8 @@ import {
   extractServerMetrics,
   formatTtft,
   formatTps,
+  formatMessagesForApi,
+  LEGACY_AUTO_STOP_REPETITION_NOTICE,
 } from '../src/api.js';
 
 describe('provider endpoint paths', () => {
@@ -712,5 +714,55 @@ describe('streamCompletion – live progress', () => {
     expect(updates[0].completionTokens).toBe(1);
     expect(updates[1].completionTokens).toBe(2);
     vi.unstubAllGlobals();
+  });
+});
+
+// ─── multi-turn history formatting & repetition detection ────────────────────
+
+describe('formatMessagesForApi – assistant reasoning & auto-stop cleanup', () => {
+  it('splits leading <think> block into reasoning_content and content to preserve KV prefix cache', () => {
+    const out = formatMessagesForApi([
+      { role: 'user', content: 'Hi' },
+      { role: 'assistant', content: '<think>step 1\nstep 2</think>\n\nFinal answer.' },
+      { role: 'user', content: 'Next' },
+    ]);
+    expect(out[1]).toEqual({
+      role: 'assistant',
+      content: 'Final answer.',
+      reasoning_content: 'step 1\nstep 2',
+    });
+  });
+
+  it('drops empty <think></think> wrappers without adding empty reasoning_content', () => {
+    const out = formatMessagesForApi([
+      { role: 'assistant', content: '<think>  \n </think>\nPlain answer' },
+    ]);
+    expect(out[0]).toEqual({ role: 'assistant', content: 'Plain answer' });
+  });
+
+  it('handles aborted mid-thinking assistant responses without losing partial reasoning', () => {
+    const out = formatMessagesForApi([
+      { role: 'assistant', content: '<think>partial reasoning before pause' },
+    ]);
+    expect(out[0]).toEqual({
+      role: 'assistant',
+      content: '',
+      reasoning_content: 'partial reasoning before pause',
+    });
+  });
+
+  it('strips legacy UI-only auto-stop repetition notice before sending history back to the API', () => {
+    const out = formatMessagesForApi([
+      { role: 'assistant', content: `<think>thought</think>Partial text${LEGACY_AUTO_STOP_REPETITION_NOTICE}` },
+      { role: 'assistant', content: `Plain partial${LEGACY_AUTO_STOP_REPETITION_NOTICE}` },
+    ]);
+    expect(out[0]).toEqual({ role: 'assistant', content: 'Partial text', reasoning_content: 'thought' });
+    expect(out[1]).toEqual({ role: 'assistant', content: 'Plain partial' });
+  });
+
+  it('preserves literal <think> tags that appear inside normal assistant content', () => {
+    const text = 'Use `<think>` tags like:\n```xml\n<think>example</think>\n```';
+    const out = formatMessagesForApi([{ role: 'assistant', content: text }]);
+    expect(out[0]).toEqual({ role: 'assistant', content: text });
   });
 });

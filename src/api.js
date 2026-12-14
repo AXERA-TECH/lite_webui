@@ -732,32 +732,44 @@ export async function* streamSpeech(baseUrl, apiKey, model, input, options = {})
   }
 }
 
-/**
- * Heuristic repetition detector for streamed model output.
- * Returns true when the tail of `text` ends with the same chunk repeated
- * at least `minRepeats` times (classic "复读机" loop).
- */
-export function isRepeatingOutput(text, {
-  minPeriod = 16,
-  maxPeriod = 300,
-  minRepeats = 4,
-  lookback = 2400,
-} = {}) {
-  if (!text || text.length < minPeriod * minRepeats) return false;
-  const tail = text.slice(-lookback);
+export const LEGACY_AUTO_STOP_REPETITION_NOTICE = '\n\n_(检测到重复输出，已自动停止)_';
 
-  for (let period = minPeriod; period <= maxPeriod; period++) {
-    if (period * minRepeats > tail.length) break;
-    const seg = tail.slice(-period);
-    if (!seg.trim()) continue;
-    let repeats = 1;
-    while ((repeats + 1) * period <= tail.length &&
-           tail.slice(-period * (repeats + 1), -period * repeats) === seg) {
-      repeats++;
-      if (repeats >= minRepeats) return true;
-    }
+/**
+ * Normalize an assistant message stored in UI format back into clean OpenAI/
+ * llama.cpp wire fields:
+ *  - strip any legacy UI-only auto-stop banner stored by older versions so it
+ *    is never echoed back to the LLM,
+ *  - split a leading `<think>...</think>` block into `reasoning_content` + `content`
+ *    so Jinja templates (Qwen4/Qwen3.5/DeepSeek) do not double-wrap `<think>`
+ *    tags and break KV prompt-prefix caching on every turn.
+ */
+function formatAssistantForApi(msg) {
+  if (typeof msg.content !== 'string') {
+    return { role: 'assistant', content: msg.content };
   }
-  return false;
+  let raw = msg.content;
+  if (raw.endsWith(LEGACY_AUTO_STOP_REPETITION_NOTICE)) {
+    raw = raw.slice(0, -LEGACY_AUTO_STOP_REPETITION_NOTICE.length);
+  }
+  const lead = raw.match(/^\s*<think>/);
+  if (lead) {
+    const afterOpen = raw.slice(lead[0].length);
+    const closeIdx = afterOpen.indexOf('</think>');
+    if (closeIdx !== -1) {
+      const reasoning = afterOpen.slice(0, closeIdx).trim();
+      const content = afterOpen.slice(closeIdx + 8).trimStart();
+      return reasoning
+        ? { role: 'assistant', content, reasoning_content: reasoning }
+        : { role: 'assistant', content };
+    }
+    const reasoning = afterOpen.trim();
+    return reasoning
+      ? { role: 'assistant', content: '', reasoning_content: reasoning }
+      : { role: 'assistant', content: '' };
+  }
+  return typeof msg.reasoning_content === 'string' && msg.reasoning_content.trim()
+    ? { role: 'assistant', content: raw, reasoning_content: msg.reasoning_content }
+    : { role: 'assistant', content: raw };
 }
 
 export function formatMessagesForApi(messages) {
@@ -769,7 +781,7 @@ export function formatMessagesForApi(messages) {
   }
 
   return messages.map((msg, i) => {
-    if (msg.role === 'assistant') return { role: 'assistant', content: msg.content };
+    if (msg.role === 'assistant') return formatAssistantForApi(msg);
 
     // Document messages expose a friendly title in the UI and their full text
     // only in apiContent. This keeps the wire format standard text-only.

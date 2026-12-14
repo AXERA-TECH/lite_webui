@@ -279,7 +279,6 @@ System Prompt
 Temperature
 Top P
 Max Output Tokens
-Auto-stop on repetition
 ```
 
 The values under **Default Generation Parameters** apply globally. Expand
@@ -292,8 +291,7 @@ Switching back to **Use global defaults** retains the saved Custom values.
 Custom parameters also include Seed, advanced sampling controls, Stop sequences,
 and **Enable Thinking** (server default / enabled / disabled). Thinking control
 requires backend support for `chat_template_kwargs.enable_thinking`; it controls
-generation rather than how existing responses are displayed. System Prompt and
-Auto-stop on repetition remain global.
+generation rather than how existing responses are displayed. System Prompt remains global.
 
 ### 5. Thinking mode and effort
 
