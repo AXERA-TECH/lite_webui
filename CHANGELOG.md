@@ -4,6 +4,20 @@ All notable changes to Lite WebUI are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.3] - 2026-12-15
+
+### Added
+
+- Added a built-in **Maclaurin series (Spec Decode)** prompt in the Prompt Library for demonstrating speculative decoding throughput.
+
+### Fixed
+
+- Split leading `<think>...</think>` blocks in assistant history into `reasoning_content` and `content` when formatting OpenAI/llama.cpp requests, avoiding double-wrapped `<think>` tags and preserving KV prompt-prefix caching across multi-turn conversations.
+
+### Removed
+
+- Removed client-side heuristic repetition auto-stop truncation (`isRepeatingOutput` / `Auto-stop on repetition`), which could falsely abort valid structured outputs (dividers, Markdown tables, matrices, code/SVG templates). Legacy notice banners in saved history are still stripped before sending to the API.
+
 ## [1.3.2] - 2026-12-12
 
 ### Security
