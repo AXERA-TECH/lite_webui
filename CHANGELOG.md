@@ -4,6 +4,24 @@ All notable changes to Lite WebUI are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.4] - 2026-12-19
+
+### Added
+
+- Auto-detect multimodal (vision/video/audio) capabilities from llama-server `/v1/models` (`architecture.input_modalities` / `capabilities`) and `/props` (`modalities`), plus Qwen4/VL model heuristics (while keeping explicit user overrides highest priority).
+- Bundle `pdfjs-dist` CMaps and standard fonts locally in `dist/pdfjs/` (and dev middleware) for offline LAN extraction of CJK and academic PDFs.
+- Support common paper and source code extensions (`.tex`, `.bib`, `.py`, `.c`, `.cpp`, `.h`, `.js`, `.ts`, `.html`, `.svg`, `.sh`, `.rs`, `.go`, `.java`, `.sql`, etc.) in document uploads.
+
+### Fixed
+
+- Fixed `fixLiteralEscapes()` corrupting LaTeX commands starting with `\n`/`\t` (`\nabla`, `\neq`, `\nu`, `\theta`, `\times`, `\text`, `\tau`, `\to`, `\tilde`, `\top`, `\tanh`, `\tfrac`, etc.) and Windows file paths.
+- Fixed `convertAltMathDelimiters()` rewriting `\[...\]`/`\(...\)` inside code blocks and breaking display math on `\\[4pt]` vertical row spacing inside `aligned` environments.
+- Fixed bare `\begin{equation}`/`\begin{aligned}` environments, CJK prose lines containing bare math fragments, currency false positives (`$100`–`$200`), Markdown table math pipes (`$|x|$` / `$\|x\|_2$`), unclosed streaming `$$` red error flashes, and added horizontal scrolling for wide equations and tables.
+- Fixed `parseThinkStream()` matching `<think>` inside code blocks and added support for merging multiple interleaved `<think>...</think>` blocks.
+- Fixed plain-text document decoding to support UTF-16LE/BE BOM, strict UTF-8 with safe byte-slice trimming (no trailing `\uFFFD`), and GB18030/GBK fallback; improved PDF CJK spacing and RFC-4180 XLSX CSV escaping.
+- Adapted `reasoning_effort` options for Qwen4 (`off`/`low`/`high`/`xhigh`, auto-mapping legacy `medium` → `high`) to prevent HTTP 500 Jinja template errors.
+- Fixed non-streaming `application/json` fallback (even when `res.body` is readable), `delta.reasoning` alias, SSE EOF `TextDecoder` flush, strict OpenAI/DeepSeek HTTP 400 fallback for non-standard fields, and raised first-token timeout to 300s for 128K–256K long-context prefills.
+
 ## [1.3.3] - 2026-12-15
 
 ### Added
