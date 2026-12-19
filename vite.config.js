@@ -1,9 +1,53 @@
 import { defineConfig } from 'vite';
 import http from 'node:http';
 import https from 'node:https';
-import { readFileSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+
+/**
+ * Bundles and serves pdfjs-dist CMaps & standard fonts locally so offline LAN boards
+ * can extract CJK and math-symbol PDFs without external CDN requests.
+ */
+const pdfjsAssetsPlugin = {
+  name: 'pdfjs-assets',
+  configureServer(server) {
+    const assetRoots = {
+      '/pdfjs/cmaps/': path.resolve(__dirname, 'node_modules/pdfjs-dist/cmaps'),
+      '/pdfjs/standard_fonts/': path.resolve(__dirname, 'node_modules/pdfjs-dist/standard_fonts'),
+    };
+    server.middlewares.use((req, res, next) => {
+      const urlPath = (req.url || '').split('?')[0];
+      for (const [prefix, dir] of Object.entries(assetRoots)) {
+        if (!urlPath.startsWith(prefix)) continue;
+        const rel = path.normalize(decodeURIComponent(urlPath.slice(prefix.length))).replace(/^(\.\.(\/|\\|$))+/, '');
+        const full = path.join(dir, rel);
+        if (full.startsWith(dir + path.sep) && existsSync(full)) {
+          res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+          res.end(readFileSync(full));
+          return;
+        }
+      }
+      next();
+    });
+  },
+  closeBundle() {
+    const pairs = [
+      ['node_modules/pdfjs-dist/cmaps', 'dist/pdfjs/cmaps'],
+      ['node_modules/pdfjs-dist/standard_fonts', 'dist/pdfjs/standard_fonts'],
+    ];
+    for (const [srcRel, dstRel] of pairs) {
+      const src = path.resolve(__dirname, srcRel);
+      const dst = path.resolve(__dirname, dstRel);
+      if (existsSync(src)) {
+        cpSync(src, dst, { recursive: true });
+      }
+    }
+  },
+};
 
 /**
  * Dev-only CORS proxy middleware.
@@ -85,7 +129,7 @@ const lwProxyPlugin = {
 };
 
 export default defineConfig({
-  plugins: [lwProxyPlugin],
+  plugins: [lwProxyPlugin, pdfjsAssetsPlugin],
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
   },

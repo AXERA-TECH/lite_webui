@@ -51,6 +51,8 @@ const DEFAULT_SETTINGS = {
 
 // /props capability lookups are per endpoint and stable for a server session.
 const effortSupportCache = new Map();
+// Server-advertised modalities (from /v1/models or /props) scoped by normalized baseUrl.
+const detectedModelCapsCache = new Map();
 
 const DEFAULT_PROMPTS = [
   {
@@ -331,12 +333,45 @@ export const store = {
     save(KEYS.MODEL_SELECTIONS, selections);
   },
 
-  getModelCapabilities(baseUrl = (this.getActiveEndpoint()?.baseUrl || this.getSettings().baseUrl)) {
+  setDetectedModelCapabilities(baseUrl, capsByModel = {}) {
+    const base = normalizeBaseUrl(baseUrl);
+    if (!base || !capsByModel || typeof capsByModel !== 'object') return false;
+    const prev = detectedModelCapsCache.get(base) || {};
+    let changed = false;
+    const next = { ...prev };
+    for (const [modelId, caps] of Object.entries(capsByModel)) {
+      if (!modelId || !caps || typeof caps !== 'object') continue;
+      const merged = { ...(prev[modelId] || {}), ...caps };
+      if (JSON.stringify(prev[modelId] || {}) !== JSON.stringify(merged)) {
+        next[modelId] = merged;
+        changed = true;
+      }
+    }
+    if (changed) detectedModelCapsCache.set(base, next);
+    return changed;
+  },
+
+  getDetectedModelCapabilities(baseUrl = (this.getActiveEndpoint()?.baseUrl || this.getSettings().baseUrl)) {
+    const base = normalizeBaseUrl(baseUrl);
+    return detectedModelCapsCache.get(base) || {};
+  },
+
+  getUserModelCapabilities(baseUrl = (this.getActiveEndpoint()?.baseUrl || this.getSettings().baseUrl)) {
     const raw = load(KEYS.MODEL_CAPS, {});
     if (isLegacyCapabilityMap(raw)) return raw;
-
     const caps = raw[normalizeBaseUrl(baseUrl)];
     return caps && typeof caps === 'object' && !Array.isArray(caps) ? caps : {};
+  },
+
+  getModelCapabilities(baseUrl = (this.getActiveEndpoint()?.baseUrl || this.getSettings().baseUrl)) {
+    const userCaps = this.getUserModelCapabilities(baseUrl);
+    const detected = this.getDetectedModelCapabilities(baseUrl);
+    if (!Object.keys(detected).length) return userCaps;
+    const merged = { ...detected };
+    for (const [modelId, override] of Object.entries(userCaps)) {
+      merged[modelId] = { ...(merged[modelId] || {}), ...override };
+    }
+    return merged;
   },
 
   saveModelCapabilities(baseUrlOrCaps, maybeCaps) {
@@ -450,6 +485,30 @@ export const store = {
       const response = await fetch(`${base}/props`, options);
       if (!response.ok) return null;
       const payload = await response.json();
+      // Also capture server-advertised modalities from /props (llama-server exposes
+      // modalities: { vision, video, audio } alongside model_alias / model_path).
+      const mods = payload?.modalities;
+      if (mods && typeof mods === 'object') {
+        const capRecord = {};
+        if (typeof mods.vision === 'boolean' || typeof mods.video === 'boolean') {
+          capRecord.image = Boolean(mods.vision || mods.video);
+        }
+        if (typeof mods.audio === 'boolean') {
+          capRecord.audio = mods.audio;
+        }
+        if (Object.keys(capRecord).length) {
+          const targets = new Set([
+            payload.model_alias,
+            payload.model_path,
+            this.getCurrentModel(base),
+          ].filter(Boolean));
+          const capsMap = {};
+          for (const id of targets) capsMap[id] = capRecord;
+          if (this.setDetectedModelCapabilities(base, capsMap) && typeof document !== 'undefined') {
+            document.dispatchEvent(new CustomEvent('caps:changed'));
+          }
+        }
+      }
       const nCtx = Number(payload?.default_generation_settings?.n_ctx);
       return Number.isFinite(nCtx) && nCtx > 0 ? normalizeContextLimitTokens(nCtx) : null;
     } catch {

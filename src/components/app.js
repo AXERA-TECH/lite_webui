@@ -631,6 +631,7 @@ export class App {
         ...store.getGenerationParameters(cfg.baseUrl, model),
         ...store.getThinkingParameters(),
         idleTimeoutMs: 60000,
+        firstTokenTimeoutMs: 300000,
         retries: 2,
       })) {
         if (!isActiveConv()) break;
@@ -1347,6 +1348,7 @@ export class App {
         ...store.getGenerationParameters(cfg.baseUrl, model),
         ...store.getThinkingParameters(),
         idleTimeoutMs: 60000,
+        firstTokenTimeoutMs: 300000,
         retries: 2,
       })) {
         if (!isActiveConv()) break;

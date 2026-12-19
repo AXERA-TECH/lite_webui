@@ -33,16 +33,29 @@ function looksLikeAudioInputModel(modelId) {
   return /(^|[-_/])asr([-_/]|$)|whisper|speech[-_]?to[-_]?text|transcri/.test(id);
 }
 
-export function getCapabilities(modelId, userOverrides = {}) {
+function looksLikeVisionModel(modelId) {
+  const id = String(modelId || '').toLowerCase();
+  if (looksLikeImageGenModel(id) || looksLikeSpeechModel(id) || looksLikeAudioInputModel(id)) {
+    return false;
+  }
+  return /qwen[-_]?4\b|qwen\d*(?:\.\d+)?[-_]?vl|internvl|llava|minicpm[-_]?v|pixtral|glm[-_]?4v|kimi[-_]?vl|gemma[-_]?3|(^|[-_/])vl([-_/.]|$)|vision|multimodal|gpt-4\.1|gpt-5|gemini|claude-3|claude-4/.test(id);
+}
+
+export function getCapabilities(modelId, userOverrides = {}, detectedCaps = {}) {
   const base = DEFAULT_CAPABILITIES[modelId] || {
     ...UNKNOWN_DEFAULT,
+    image: looksLikeVisionModel(modelId),
     imageGen: looksLikeImageGenModel(modelId),
     tts: looksLikeSpeechModel(modelId),
     audio: looksLikeAudioInputModel(modelId),
   };
-  const override = userOverrides[modelId];
-  if (!override) return { ...base };
-  return { ...base, ...override };
+  const detected = detectedCaps?.[modelId];
+  const override = userOverrides?.[modelId];
+  return {
+    ...base,
+    ...(detected && typeof detected === 'object' ? detected : {}),
+    ...(override && typeof override === 'object' ? override : {}),
+  };
 }
 
 export function supportsImage(modelId, userOverrides = {}) {

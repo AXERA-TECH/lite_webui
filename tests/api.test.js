@@ -4,6 +4,9 @@ import {
   apiEndpointPath,
   isDeepSeekEndpoint,
   fetchModels,
+  fetchModelsWithCapabilities,
+  extractModelCapabilitiesFromList,
+  clearEndpointCompatCache,
   streamCompletion,
   transcribeAudio,
   generateSpeech,
@@ -764,5 +767,134 @@ describe('formatMessagesForApi – assistant reasoning & auto-stop cleanup', () 
     const text = 'Use `<think>` tags like:\n```xml\n<think>example</think>\n```';
     const out = formatMessagesForApi([{ role: 'assistant', content: text }]);
     expect(out[0]).toEqual({ role: 'assistant', content: text });
+  });
+});
+
+describe('API compatibility – non-streaming JSON, strict fallback, UTF-8 flush, and modalities', () => {
+  it('handles non-streaming application/json responses even when res.body is non-null, preserving reasoning_content', async () => {
+    const payload = {
+      choices: [{ message: { reasoning_content: 'step by step', content: 'final answer' } }],
+      usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+    };
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      headers: { get: (k) => (k.toLowerCase() === 'content-type' ? 'application/json; charset=utf-8' : null) },
+      body: { getReader: () => { throw new Error('should not use SSE reader for JSON'); } },
+      json: async () => payload,
+    })));
+    try {
+      const chunks = [];
+      for await (const c of streamCompletion('http://nonstream.local', '', 'm', [])) chunks.push(c);
+      expect(chunks.join('')).toBe('<think>step by step</think>final answer');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('supports delta.reasoning alias and flushes trailing UTF-8 multi-byte chunks cleanly', async () => {
+    const line1 = `data: ${JSON.stringify({ choices: [{ delta: { reasoning: '思考' } }] })}\n\n`;
+    const line2 = `data: ${JSON.stringify({ choices: [{ delta: { content: '中文' } }] })}`; // no trailing newline
+    const bytes = new TextEncoder().encode(line1 + line2);
+    // Split directly in the middle of the 3-byte UTF-8 character '中'
+    const splitIdx = bytes.length - 7;
+    const parts = [bytes.subarray(0, splitIdx), bytes.subarray(splitIdx)];
+    let idx = 0;
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      body: {
+        getReader: () => ({
+          read: async () => (idx < parts.length ? { done: false, value: parts[idx++] } : { done: true }),
+        }),
+      },
+    })));
+    try {
+      const chunks = [];
+      for await (const c of streamCompletion('http://utf8.local', '', 'm', [])) chunks.push(c);
+      expect(chunks.join('')).toBe('<think>思考</think>中文');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('automatically strips llama.cpp extension fields on strict OpenAI 400 and caches compatibility', async () => {
+    clearEndpointCompatCache();
+    const sentBodies = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      sentBodies.push(body);
+      if ('timings_per_token' in body || 'chat_template_kwargs' in body || body.messages.some(m => 'reasoning_content' in m)) {
+        return {
+          ok: false,
+          status: 400,
+          text: async () => JSON.stringify({ error: { message: 'Unknown parameter: timings_per_token' } }),
+        };
+      }
+      const sse = `data: ${JSON.stringify({ choices: [{ delta: { content: 'ok' } }] })}\n\ndata: [DONE]\n\n`;
+      let done = false;
+      return {
+        ok: true,
+        body: {
+          getReader: () => ({
+            read: async () => (done ? { done: true } : (done = true, { done: false, value: new TextEncoder().encode(sse) })),
+          }),
+        },
+      };
+    }));
+    try {
+      const history = [{ role: 'assistant', content: 'prev', reasoning_content: 'hidden' }, { role: 'user', content: 'hi' }];
+      const out1 = [];
+      for await (const c of streamCompletion('https://strict.example.com', 'sk', 'gpt-4o', history, { thinkingMode: 'off' })) out1.push(c);
+      expect(out1.join('')).toBe('ok');
+      expect(sentBodies).toHaveLength(2);
+      expect(sentBodies[1]).not.toHaveProperty('timings_per_token');
+      expect(sentBodies[1]).not.toHaveProperty('chat_template_kwargs');
+      expect(sentBodies[1].messages[0]).not.toHaveProperty('reasoning_content');
+
+      // Second request should use cached strict mode on the first attempt (only 1 fetch call)
+      const out2 = [];
+      for await (const c of streamCompletion('https://strict.example.com', 'sk', 'gpt-4o', history, { thinkingMode: 'off' })) out2.push(c);
+      expect(out2.join('')).toBe('ok');
+      expect(sentBodies).toHaveLength(3);
+    } finally {
+      clearEndpointCompatCache();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('adapts Qwen4 reasoning_effort medium to high automatically before sending', async () => {
+    const bodies = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url, opts) => {
+      bodies.push(JSON.parse(opts.body));
+      return { ok: true, body: { getReader: () => ({ read: async () => ({ done: true }) }) } };
+    }));
+    try {
+      const qwen4 = '/data/Qwen4-35B-A3B-AX8860-llama.cpp/Qwen4-35B-A3B-NVFP4.gguf';
+      for await (const _ of streamCompletion('http://qwen4.local', '', qwen4, [], { reasoningEffort: 'medium' })) {}
+      expect(bodies[0].reasoning_effort).toBe('high');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('extracts multimodal capabilities from llama-server /v1/models payloads', async () => {
+    const sample = {
+      models: [{ model: 'local-vl.gguf', capabilities: ['completion', 'multimodal'] }],
+      data: [{
+        id: '/data/Qwen4-35B-A3B-AX8860-llama.cpp/Qwen4-35B-A3B-NVFP4.gguf',
+        architecture: { input_modalities: ['text', 'image', 'video'], output_modalities: ['text'] },
+      }],
+    };
+    const caps = extractModelCapabilitiesFromList(sample);
+    expect(caps['/data/Qwen4-35B-A3B-AX8860-llama.cpp/Qwen4-35B-A3B-NVFP4.gguf']).toEqual({ image: true });
+    expect(caps['local-vl.gguf']).toEqual({ image: true });
+
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => sample })));
+    try {
+      const res = await fetchModelsWithCapabilities('http://board.local', '');
+      expect(res.models).toEqual(['/data/Qwen4-35B-A3B-AX8860-llama.cpp/Qwen4-35B-A3B-NVFP4.gguf']);
+      expect(res.capabilities['/data/Qwen4-35B-A3B-AX8860-llama.cpp/Qwen4-35B-A3B-NVFP4.gguf'].image).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

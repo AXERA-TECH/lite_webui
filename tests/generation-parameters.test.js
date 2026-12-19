@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   validateGenerationParameters, sanitizeGenerationParameters,
   buildGenerationRequestParameters, parseStopSequences,
+  getReasoningEffortLevelsForModel, normalizeReasoningEffortForModel,
 } from '../src/generation-parameters.js';
 
 describe('generation parameter validation and serialization', () => {
@@ -50,5 +51,16 @@ describe('generation parameter validation and serialization', () => {
     const { values, errors } = validateGenerationParameters({ thinkingMode: 'loud', reasoningEffort: 'medium2' });
     expect(values).toEqual({});
     expect(Object.keys(errors).sort()).toEqual(['reasoningEffort', 'thinkingMode']);
+  });
+
+  it('adapts reasoning effort levels for Qwen4 (off/low/high/xhigh) vs Qwen3.8', () => {
+    const qwen4 = '/data/Qwen4-35B-A3B-AX8860-llama.cpp/Qwen4-35B-A3B-NVFP4.gguf';
+    expect(getReasoningEffortLevelsForModel(qwen4)).toEqual(['default', 'off', 'low', 'high', 'xhigh']);
+    expect(normalizeReasoningEffortForModel('medium', qwen4)).toBe('high');
+    expect(normalizeReasoningEffortForModel('off', qwen4)).toBe('off');
+    expect(getReasoningEffortLevelsForModel('Qwen3.8-30B')).toEqual(['default', 'low', 'medium', 'xhigh']);
+    expect(normalizeReasoningEffortForModel('high', 'Qwen3.8-30B')).toBe('medium');
+    expect(buildGenerationRequestParameters({ reasoningEffort: 'high' })).toEqual({ reasoning_effort: 'high' });
+    expect(buildGenerationRequestParameters({ reasoningEffort: 'off' })).toEqual({ reasoning_effort: 'off' });
   });
 });

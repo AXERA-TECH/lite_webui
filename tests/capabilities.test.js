@@ -107,4 +107,14 @@ describe('supportsVideo', () => {
     const userCaps = { 'my-vl-model': { text: true, image: true, audio: false } };
     expect(supportsVideo('my-vl-model', userCaps)).toBe(true);
   });
+
+  it('auto-detects Qwen4 and VL models as vision-capable while letting detected/user overrides win', () => {
+    const qwen4 = '/data/Qwen4-35B-A3B-AX8860-llama.cpp/Qwen4-35B-A3B-NVFP4.gguf';
+    expect(supportsImage(qwen4, {})).toBe(true);
+    expect(supportsVideo(qwen4, {})).toBe(true);
+    // Server /props explicitly reporting no vision (e.g. loaded without mmproj) overrides heuristic
+    expect(getCapabilities(qwen4, {}, { [qwen4]: { image: false } }).image).toBe(false);
+    // Explicit user override still wins over server detection
+    expect(getCapabilities(qwen4, { [qwen4]: { image: true } }, { [qwen4]: { image: false } }).image).toBe(true);
+  });
 });

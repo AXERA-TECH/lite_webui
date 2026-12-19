@@ -1,6 +1,6 @@
 import { store } from '../store.js';
 import { DEFAULT_CAPABILITIES, getCapabilities } from '../capabilities.js';
-import { fetchModels } from '../api.js';
+import { fetchModelsWithCapabilities } from '../api.js';
 import {
   CONTEXT_LIMIT_OPTIONS,
   DEFAULT_CONTEXT_LIMIT_TOKENS,
@@ -782,7 +782,12 @@ export class SettingsModal {
     }
 
     try {
-      const models = await fetchModels(ep.baseUrl, ep.apiKey);
+      const { models, capabilities } = await fetchModelsWithCapabilities(ep.baseUrl, ep.apiKey);
+      if (capabilities && Object.keys(capabilities).length) {
+        if (store.setDetectedModelCapabilities(ep.baseUrl, capabilities)) {
+          document.dispatchEvent(new CustomEvent('caps:changed'));
+        }
+      }
       this._fetchedModels = [...new Set([...this._fetchedModels, ...models])];
       store.saveAvailableModels(ep.baseUrl, models);
       const currentModel = store.getCurrentModel(ep.baseUrl);
@@ -837,9 +842,9 @@ export class SettingsModal {
     // Get the baseUrl from the ep-models container (set at fetch time)
     const epModels = checkbox.closest('[data-ep-url]');
     const baseUrl = epModels?.dataset.epUrl || store.getSettings().baseUrl;
-    const userCaps = store.getModelCapabilities(baseUrl);
+    const userCaps = store.getUserModelCapabilities(baseUrl);
     if (!userCaps[modelId]) {
-      const base = DEFAULT_CAPABILITIES[modelId] || getCapabilities(modelId);
+      const base = DEFAULT_CAPABILITIES[modelId] || getCapabilities(modelId, {}, store.getDetectedModelCapabilities(baseUrl));
       userCaps[modelId] = { ...base };
     }
     userCaps[modelId][cap] = checkbox.checked;

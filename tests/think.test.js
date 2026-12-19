@@ -57,6 +57,17 @@ describe('think boundaries', () => {
     expect(parseThinkStream('reason\n```xml\n</think>\n```\n</think>answer')).toMatchObject({ thinkText: 'reason\n```xml\n</think>\n```', mainText: 'answer' });
     expect(parseThinkStream('reason\r\n```xml\r\n</think>\r\n```\r\n</think>answer')).toMatchObject({ thinkText: 'reason\r\n```xml\r\n</think>\r\n```', mainText: 'answer' });
   });
+
+  it('ignores <think>...</think> inside inline code or fenced code blocks and merges multiple real think blocks', () => {
+    const literal = 'Use `<think>x</think>` in XML.\n```xml\n<think>foo</think>\n```';
+    expect(parseThinkStream(literal)).toEqual({ thinkText: '', mainText: literal, inThink: false, thinkComplete: false });
+    expect(parseThinkStream('<think>step 1</think>answer 1\n<think>step 2</think>answer 2')).toEqual({
+      thinkText: 'step 1\n\nstep 2',
+      mainText: 'answer 1\nanswer 2',
+      inThink: false,
+      thinkComplete: true,
+    });
+  });
 });
 
 describe('thinking live completion and history', () => {

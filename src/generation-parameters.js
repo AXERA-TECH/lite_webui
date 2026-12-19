@@ -5,10 +5,32 @@
 export const THINKING_MODES = ['auto', 'on', 'off'];
 // Product default: thinking is off unless the user opts in.
 export const DEFAULT_THINKING_MODE = 'off';
-// The shipped AXERA templates either ignore reasoning_effort (Qwen3.5/3.6) or
-// accept exactly low/medium/xhigh (Qwen3.8). Other levels make the template
-// raise, so they are deliberately not offered.
-export const REASONING_EFFORT_LEVELS = ['default', 'low', 'medium', 'xhigh'];
+// Supported reasoning_effort levels across AXERA & OpenAI-compatible backends:
+// - Qwen4 templates accept: off / low / high / xhigh (reject medium)
+// - Qwen3.8 templates accept: low / medium / xhigh
+// - Standard OpenAI/vLLM backends accept: low / medium / high (and sometimes xhigh)
+export const REASONING_EFFORT_LEVELS = ['default', 'off', 'low', 'medium', 'high', 'xhigh'];
+
+export function getReasoningEffortLevelsForModel(modelId = '') {
+  const id = String(modelId || '').toLowerCase();
+  if (/qwen[-_]?4\b|qwen4/.test(id)) {
+    return ['default', 'off', 'low', 'high', 'xhigh'];
+  }
+  if (/qwen[-_]?3\.8/.test(id)) {
+    return ['default', 'low', 'medium', 'xhigh'];
+  }
+  return ['default', 'low', 'medium', 'high', 'xhigh'];
+}
+
+export function normalizeReasoningEffortForModel(effort, modelId = '') {
+  const normalized = normalizeReasoningEffort(effort);
+  if (normalized === 'default') return 'default';
+  const allowed = getReasoningEffortLevelsForModel(modelId);
+  if (allowed.includes(normalized)) return normalized;
+  if (normalized === 'medium' && allowed.includes('high')) return 'high';
+  if (normalized === 'high' && allowed.includes('medium')) return 'medium';
+  return 'default';
+}
 
 export const GENERATION_PARAMETER_FIELDS = [
   { key: 'temperature', label: 'Temperature', min: 0, max: 2, step: 'any' },

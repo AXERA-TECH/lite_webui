@@ -21,6 +21,8 @@ import {
   DEFAULT_THINKING_MODE,
   REASONING_EFFORT_LEVELS,
   THINKING_MODES,
+  getReasoningEffortLevelsForModel,
+  normalizeReasoningEffortForModel,
 } from '../generation-parameters.js';
 
 const VIDEO_SIZE_LIMIT_MB = 50;
@@ -42,8 +44,10 @@ const THINKING_SEGMENT_OFF = 'border-[var(--c-bd)] bg-[var(--c-card)] text-[var(
 
 const REASONING_EFFORT_LABELS = {
   default: 'Server default',
+  off: 'Off (no thinking)',
   low: 'Low',
   medium: 'Medium',
+  high: 'High',
   xhigh: 'Extra high (max thinking)',
 };
 
@@ -239,7 +243,7 @@ export class InputBar {
               <select id="thinking-effort"
                 class="min-w-0 flex-1 rounded-lg border border-[var(--c-bd)] bg-[var(--c-card)] px-2 py-1 text-[11px] text-[var(--c-tx2)] focus:border-[var(--c-bd-hi)] focus:outline-none"
                 aria-label="Reasoning effort">
-                ${REASONING_EFFORT_LEVELS.map(level => `<option value="${level}" ${reasoningEffort === level ? 'selected' : ''}>${REASONING_EFFORT_LABELS[level]}</option>`).join('')}
+                ${getReasoningEffortLevelsForModel(this._currentModel).map(level => `<option value="${level}" ${normalizeReasoningEffortForModel(reasoningEffort, this._currentModel) === level ? 'selected' : ''}>${REASONING_EFFORT_LABELS[level]}</option>`).join('')}
               </select>
             </div>
             <p id="thinking-effort-hint" class="hidden text-[10px] leading-4 text-amber-600 dark:text-amber-400">
@@ -590,7 +594,13 @@ export class InputBar {
     });
     const effort = this.el.querySelector('#thinking-effort');
     if (effort) {
-      effort.value = reasoningEffort;
+      const levels = getReasoningEffortLevelsForModel(this._currentModel);
+      const effectiveEffort = normalizeReasoningEffortForModel(reasoningEffort, this._currentModel);
+      const currentOptions = Array.from(effort.options || []).map(o => o.value);
+      if (currentOptions.length !== levels.length || currentOptions.some((v, i) => v !== levels[i])) {
+        effort.innerHTML = levels.map(level => `<option value="${level}">${REASONING_EFFORT_LABELS[level]}</option>`).join('');
+      }
+      effort.value = effectiveEffort;
       effort.disabled = this._effortSupported === false;
       effort.title = this._effortSupported === false
         ? 'This chat template does not support reasoning_effort' : '';

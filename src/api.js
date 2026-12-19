@@ -1,4 +1,4 @@
-import { buildGenerationRequestParameters } from './generation-parameters.js';
+import { buildGenerationRequestParameters, normalizeReasoningEffortForModel } from './generation-parameters.js';
 import {
   createStreamProgress,
   applyServerTimings,
@@ -56,7 +56,34 @@ export function buildRequestConfig(baseUrl, apiKey, isDev = import.meta.env.DEV,
   return { urlBase: cleanBase, headers };
 }
 
-export async function fetchModels(baseUrl, apiKey) {
+export function extractModelCapabilitiesFromList(data) {
+  const capsMap = {};
+  const applyEntry = (id, entry) => {
+    if (!id || !entry || typeof entry !== 'object') return;
+    const cap = {};
+    const inputMods = entry.architecture?.input_modalities;
+    if (Array.isArray(inputMods)) {
+      cap.image = inputMods.includes('image') || inputMods.includes('video');
+      if (inputMods.includes('audio')) cap.audio = true;
+    }
+    const capabilities = entry.capabilities;
+    if (Array.isArray(capabilities) && capabilities.includes('multimodal') && cap.image === undefined) {
+      cap.image = true;
+    }
+    if (Object.keys(cap).length) {
+      capsMap[id] = { ...(capsMap[id] || {}), ...cap };
+    }
+  };
+  if (Array.isArray(data?.models)) {
+    for (const m of data.models) applyEntry(m?.model || m?.name || m?.id, m);
+  }
+  if (Array.isArray(data?.data)) {
+    for (const m of data.data) applyEntry(m?.id, m);
+  }
+  return capsMap;
+}
+
+export async function fetchModelsWithCapabilities(baseUrl, apiKey) {
   const { urlBase, headers } = buildRequestConfig(baseUrl, apiKey);
   const url = `${urlBase}${apiEndpointPath(baseUrl, '/models')}`;
   const res = await fetch(url, { headers });
@@ -67,7 +94,13 @@ export async function fetchModels(baseUrl, apiKey) {
   const data = await res.json();
   // OpenAI returns { data: [{ id, ... }] }
   const list = data.data || data.models || data;
-  return Array.isArray(list) ? list.map(m => (typeof m === 'string' ? m : m.id)).filter(Boolean).sort() : [];
+  const models = Array.isArray(list) ? list.map(m => (typeof m === 'string' ? m : m.id)).filter(Boolean).sort() : [];
+  return { models, capabilities: extractModelCapabilitiesFromList(data) };
+}
+
+export async function fetchModels(baseUrl, apiKey) {
+  const { models } = await fetchModelsWithCapabilities(baseUrl, apiKey);
+  return models;
 }
 
 export async function checkEndpointHealth(baseUrl, apiKey) {
@@ -296,37 +329,120 @@ export function formatTps(tps) {
   return `${num} tok/s`;
 }
 
+// Session cache of strict OpenAI-compatible endpoints that reject llama.cpp
+// extension fields (timings_per_token, chat_template_kwargs, reasoning_content).
+const strictCompatEndpoints = new Map();
+
+export function clearEndpointCompatCache() {
+  strictCompatEndpoints.clear();
+}
+
+function stripNonStandardFields(bodyObj, flags = {}) {
+  const next = { ...bodyObj };
+  if (flags.stripTimings) delete next.timings_per_token;
+  if (flags.stripTemplateKwargs) delete next.chat_template_kwargs;
+  if (flags.stripStreamOptions) delete next.stream_options;
+  if (flags.stripReasoningEffort) delete next.reasoning_effort;
+  if (flags.remapReasoningEffort) next.reasoning_effort = flags.remapReasoningEffort;
+  if (flags.stripHistoryReasoning && Array.isArray(next.messages)) {
+    next.messages = next.messages.map((msg) => {
+      if (msg && typeof msg === 'object' && 'reasoning_content' in msg) {
+        const copy = { ...msg };
+        delete copy.reasoning_content;
+        return copy;
+      }
+      return msg;
+    });
+  }
+  return next;
+}
+
+function detectCompatibilityFallback(status, errText, bodyObj) {
+  const text = String(errText || '');
+  const lower = text.toLowerCase();
+
+  // Qwen4 / Jinja template error when reasoning_effort level is unsupported
+  if (/unexpected reasoning effort/i.test(text) && bodyObj.reasoning_effort) {
+    const supported = text.match(/supported efforts are\s+([^.\n]+)/i)?.[1]?.toLowerCase() || '';
+    if (bodyObj.reasoning_effort === 'medium' && /\bhigh\b/.test(supported)) {
+      return { flags: { remapReasoningEffort: 'high' }, cache: false };
+    }
+    return { flags: { stripReasoningEffort: true }, cache: false };
+  }
+
+  if (status !== 400 && status !== 422) return null;
+
+  const isUnknownFieldErr = /unknown|unrecognized|extra[_ ]?(?:inputs?|fields?)|not permitted|unsupported|invalid.*parameter|unexpected keyword/i.test(lower);
+  const mentionsTimings = lower.includes('timings_per_token');
+  const mentionsTemplateKwargs = lower.includes('chat_template_kwargs');
+  const mentionsStreamOpts = lower.includes('stream_options');
+  const mentionsReasoningContent = lower.includes('reasoning_content');
+  const mentionsReasoningEffort = lower.includes('reasoning_effort');
+
+  if (!isUnknownFieldErr && !mentionsTimings && !mentionsTemplateKwargs && !mentionsStreamOpts && !mentionsReasoningContent && !mentionsReasoningEffort) {
+    return null;
+  }
+
+  const flags = {};
+  if (mentionsTimings || (isUnknownFieldErr && 'timings_per_token' in bodyObj)) flags.stripTimings = true;
+  if (mentionsTemplateKwargs || (isUnknownFieldErr && 'chat_template_kwargs' in bodyObj)) flags.stripTemplateKwargs = true;
+  if (mentionsStreamOpts) flags.stripStreamOptions = true;
+  if (mentionsReasoningContent || (isUnknownFieldErr && Array.isArray(bodyObj.messages) && bodyObj.messages.some(m => m && 'reasoning_content' in m))) {
+    flags.stripHistoryReasoning = true;
+  }
+  if (mentionsReasoningEffort && 'reasoning_effort' in bodyObj) flags.stripReasoningEffort = true;
+
+  return Object.keys(flags).length ? { flags, cache: true } : null;
+}
+
 export async function* streamCompletion(baseUrl, apiKey, model, messages, options = {}) {
   const {
     onUsage, onMetrics, onProgress, signal,
-    idleTimeoutMs = 0, retries = 0,
+    idleTimeoutMs = 0, firstTokenTimeoutMs = 0, retries = 0,
   } = options;
   const { urlBase, headers } = buildRequestConfig(baseUrl, apiKey);
   const url = `${urlBase}${apiEndpointPath(baseUrl, '/chat/completions')}`;
+  const endpointKey = String(baseUrl || '').trim().replace(/\/+$/, '').replace(/\/v1$/i, '');
 
   let serverUsage = null;
   const progress = createStreamProgress();
 
-  const bodyObj = {
-    ...buildGenerationRequestParameters(options),
+  const genParams = buildGenerationRequestParameters(options);
+  if (genParams.reasoning_effort) {
+    const adapted = normalizeReasoningEffortForModel(genParams.reasoning_effort, model);
+    if (adapted === 'default') delete genParams.reasoning_effort;
+    else genParams.reasoning_effort = adapted;
+  }
+
+  let bodyObj = {
+    ...genParams,
     model, messages, stream: true, stream_options: { include_usage: true },
     // Ask llama.cpp to include cumulative timings in every streamed chunk so
-    // the UI can show live decode speed. Backends that don't know the field
-    // ignore it, and the UI falls back to a labelled client-side estimate.
+    // the UI can show live decode speed. Strict OpenAI-compatible backends that
+    // reject unknown fields automatically fall back on HTTP 400/422.
     timings_per_token: true,
   };
+  const cachedCompat = strictCompatEndpoints.get(endpointKey);
+  if (cachedCompat) {
+    bodyObj = stripNonStandardFields(bodyObj, cachedCompat);
+  }
 
   // Internal controller: combines the caller's abort signal with an idle timeout.
-  // The idle timer is re-armed on every chunk received, so a long but healthy
-  // stream never trips it — only a truly stalled connection does.
+  // Before the first chunk arrives (prefill/TTFT on long contexts up to 256K),
+  // honor firstTokenTimeoutMs if larger than idleTimeoutMs; once decoding begins,
+  // re-arm idleTimeoutMs on every chunk.
   const ctl = new AbortController();
   let idleTimer = null;
-  const armIdle = () => {
-    if (idleTimeoutMs <= 0) return;
+  let receivedFirstChunk = false;
+  const armIdle = (overrideMs = null) => {
+    const timeout = overrideMs != null
+      ? overrideMs
+      : (!receivedFirstChunk && firstTokenTimeoutMs > idleTimeoutMs ? firstTokenTimeoutMs : idleTimeoutMs);
+    if (timeout <= 0) return;
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
       ctl.abort(new DOMException('Stream idle timeout', 'TimeoutError'));
-    }, idleTimeoutMs);
+    }, timeout);
   };
   const disarmIdle = () => { clearTimeout(idleTimer); idleTimer = null; };
   const onUserAbort = () => ctl.abort(signal?.reason);
@@ -397,24 +513,58 @@ export async function* streamCompletion(baseUrl, apiKey, model, messages, option
     if (!res) throw lastErr || new Error('Request failed');
 
     if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      let errMsg = `API error (${res.status})`;
-      try {
-        const json = JSON.parse(text);
-        errMsg = json.error?.message || errMsg;
-      } catch {
-        if (text) errMsg += ': ' + text.slice(0, 200);
+      let text = await res.text().catch(() => '');
+      const fallback = detectCompatibilityFallback(res.status, text, bodyObj);
+      if (fallback && !ctl.signal.aborted) {
+        const retryBody = stripNonStandardFields(bodyObj, fallback.flags);
+        armIdle();
+        const retryRes = await fetch(url, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(retryBody),
+          signal: ctl.signal,
+        });
+        disarmIdle();
+        if (retryRes.ok) {
+          if (fallback.cache && endpointKey) {
+            const prevFlags = strictCompatEndpoints.get(endpointKey) || {};
+            strictCompatEndpoints.set(endpointKey, { ...prevFlags, ...fallback.flags });
+          }
+          res = retryRes;
+        } else {
+          res = retryRes;
+          text = await retryRes.text().catch(() => '');
+        }
       }
-      throw new Error(errMsg);
+      if (!res.ok) {
+        let errMsg = `API error (${res.status})`;
+        try {
+          const json = JSON.parse(text);
+          errMsg = json.error?.message || errMsg;
+        } catch {
+          if (text) errMsg += ': ' + text.slice(0, 200);
+        }
+        throw new Error(errMsg);
+      }
     }
 
     // Non-streaming fallback: some backends ignore stream=true and return a plain
-    // JSON object. Handle that instead of crashing on res.body === null.
-    if (!res.body) {
+    // application/json response (even when res.body is a ReadableStream in browsers).
+    const contentType = String(res.headers?.get?.('content-type') || '').toLowerCase();
+    const isJsonResponse = contentType.includes('application/json') && !contentType.includes('text/event-stream');
+    if (!res.body || isJsonResponse) {
       const json = await res.json().catch(() => null);
       if (json) {
-        const content = json.choices?.[0]?.message?.content;
-        if (content) yield content;
+        if (json.error) {
+          throw new Error(json.error.message || 'server error');
+        }
+        const message = json.choices?.[0]?.message;
+        const reasoning = message?.reasoning_content ?? message?.reasoning;
+        const content = message?.content;
+        let combined = '';
+        if (reasoning) combined += `<think>${reasoning}</think>`;
+        if (content) combined += content;
+        if (combined) yield combined;
         captureFinalMetrics(json);
       }
       emitMetrics();
@@ -430,9 +580,10 @@ export async function* streamCompletion(baseUrl, apiKey, model, messages, option
     // Emit reasoning as an inline <think> block so the existing renderer folds it.
     const emitDelta = (delta) => {
       let out = '';
-      if (delta?.reasoning_content) {
+      const reasoning = delta?.reasoning_content ?? delta?.reasoning;
+      if (reasoning) {
         if (!reasoningOpen) { reasoningOpen = true; out += '<think>'; }
-        out += delta.reasoning_content;
+        out += reasoning;
       }
       if (delta?.content) {
         if (reasoningOpen) { reasoningOpen = false; out += '</think>'; }
@@ -441,75 +592,67 @@ export async function* streamCompletion(baseUrl, apiKey, model, messages, option
       return out;
     };
 
+    const parseSseLine = (line) => {
+      const trimmed = line.trim();
+      if (!trimmed || !trimmed.startsWith('data:')) return { done: false, text: '' };
+      const data = trimmed.slice(5).trimStart();
+      if (!data || data === '[DONE]') return { done: data === '[DONE]', text: '' };
+      let json = null;
+      try {
+        json = JSON.parse(data);
+      } catch {
+        return { done: false, text: '' };
+      }
+      if (json?.error) {
+        throw new Error(json.error.message || 'server stream error');
+      }
+      if (!json) return { done: false, text: '' };
+      captureFinalMetrics(json);
+      if (json.timings && typeof json.timings === 'object') {
+        applyServerTimings(progress, json.timings, performance.now());
+      }
+      const delta = json.choices?.[0]?.delta;
+      return { done: false, text: emitDelta(delta) };
+    };
+
     try {
       let streamDone = false;
       while (true) {
         armIdle();
         const { done, value } = await reader.read();
-        if (done) { streamCompleted = true; break; }
+        if (done) {
+          streamCompleted = true;
+          // Flush any pending multi-byte UTF-8 sequence buffered by TextDecoder
+          buffer += decoder.decode();
+          break;
+        }
+        receivedFirstChunk = true;
 
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split('\n');
         buffer = lines.pop(); // keep incomplete line
 
         for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed) continue;
-          if (!trimmed.startsWith('data:')) continue;
-
-          const data = trimmed.slice(5).trimStart();
-          if (data === '[DONE]') { streamDone = true; break; }
-
-          let json = null;
-          try {
-            json = JSON.parse(data);
-          } catch {
-            // ignore malformed SSE lines
-          }
-          if (json?.error) {
-            throw new Error(json.error.message || 'server stream error');
-          }
-          if (json) {
-            captureFinalMetrics(json);
-            if (json.timings && typeof json.timings === 'object') {
-              applyServerTimings(progress, json.timings, performance.now());
-            }
-            const delta = json.choices?.[0]?.delta;
-            const text = emitDelta(delta);
-            if (text) {
-              noteClientChunk(progress, performance.now());
-              if (onProgress) onProgress(snapshotProgress(progress, performance.now()));
-              yield text;
-            }
+          const parsed = parseSseLine(line);
+          if (parsed.done) { streamDone = true; break; }
+          if (parsed.text) {
+            noteClientChunk(progress, performance.now());
+            if (onProgress) onProgress(snapshotProgress(progress, performance.now()));
+            yield parsed.text;
           }
         }
         if (streamDone) break;
       }
 
-      // flush any remaining buffer
-      const trimmedBuf = buffer.trim();
-      if (trimmedBuf.startsWith('data:')) {
-        const data = trimmedBuf.slice(5).trimStart();
-        if (data && data !== '[DONE]') {
-          let json = null;
-          try {
-            json = JSON.parse(data);
-          } catch { /* ignore */ }
-          if (json?.error) {
-            throw new Error(json.error.message || 'server stream error');
-          }
-          if (json) {
-            captureFinalMetrics(json);
-            if (json.timings && typeof json.timings === 'object') {
-              applyServerTimings(progress, json.timings, performance.now());
-            }
-            const delta = json.choices?.[0]?.delta;
-            const text = emitDelta(delta);
-            if (text) {
-              noteClientChunk(progress, performance.now());
-              if (onProgress) onProgress(snapshotProgress(progress, performance.now()));
-              yield text;
-            }
+      // Flush any remaining buffered line(s) after EOF / decoder flush
+      if (buffer.trim()) {
+        for (const line of buffer.split('\n')) {
+          const parsed = parseSseLine(line);
+          if (parsed.done) break;
+          if (parsed.text) {
+            noteClientChunk(progress, performance.now());
+            if (onProgress) onProgress(snapshotProgress(progress, performance.now()));
+            yield parsed.text;
           }
         }
       }

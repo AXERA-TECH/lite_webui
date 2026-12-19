@@ -209,11 +209,26 @@ body {
   border-top: 1px solid var(--c-bd);
   margin: 1em 0;
 }
+.prose-dark .table-scroll-wrapper {
+  overflow-x: auto;
+  max-width: 100%;
+  margin: 0.75em 0;
+}
 .prose-dark table {
   border-collapse: collapse;
   width: 100%;
-  margin: 0.75em 0;
+  margin: 0;
   font-size: 0.9em;
+}
+.prose-dark .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  padding: 0.25rem 0;
+  margin: 0.75em 0;
+}
+.prose-dark .katex-display > .katex {
+  white-space: nowrap;
 }
 .prose-dark th,
 .prose-dark td {

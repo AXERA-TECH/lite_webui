@@ -4,7 +4,7 @@ import {
   estimateTextTokens,
   formatMessagesForApi,
 } from '../src/api.js';
-import { extractDocumentText, fitDocumentToTokens, formatDocumentForModel, isDocumentFile } from '../src/documents.js';
+import { decodeTextBytes, extractDocumentText, fitDocumentToTokens, formatDocumentForModel, isDocumentFile } from '../src/documents.js';
 import { InputBar } from '../src/components/input-bar.js';
 import { App } from '../src/components/app.js';
 import { HealthPanel } from '../src/components/health-panel.js';
@@ -79,6 +79,39 @@ describe('document extraction', () => {
     expect(prompt).toContain('<<<DOCUMENT');
     expect(prompt).toContain('Important content');
     expect(prompt).toContain('User instruction: Summarize this');
+  });
+
+  it('decodes GBK/GB18030, UTF-16LE, and byte-sliced UTF-8 without mojibake', async () => {
+    const gbkBytes = new Uint8Array([0xD6, 0xD0, 0xCE, 0xC4, 0xB2, 0xE2, 0xCA, 0xD4]); // 中文测试
+    expect(decodeTextBytes(gbkBytes)).toBe('中文测试');
+    const gbkFile = new File([gbkBytes], 'gbk-notes.txt', { type: 'text/plain' });
+    const gbkExtracted = await extractDocumentText(gbkFile, { maxChars: 1000 });
+    expect(gbkExtracted.text).toBe('中文测试');
+
+    const utf16le = new Uint8Array([0xFF, 0xFE, 0x60, 0x4F, 0x7D, 0x59]); // 你好
+    expect(decodeTextBytes(utf16le)).toBe('你好');
+
+    const slicedUtf8 = new TextEncoder().encode('你好世界').subarray(0, 10);
+    const decoded = decodeTextBytes(slicedUtf8, { sliced: true });
+    expect(decoded).toBe('你好世');
+    expect(decoded).not.toContain('\uFFFD');
+  });
+
+  it('RFC-4180 escapes commas and quotes in XLSX cells and accepts code/paper extensions', async () => {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('Data');
+    sheet.addRow(['Item', 'Notes']);
+    sheet.addRow(['Qwen4', 'fast, "lossless"']);
+    const buffer = await workbook.xlsx.writeBuffer();
+    const file = new File([buffer], 'notes.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const result = await extractDocumentText(file, { maxChars: 1000 });
+    expect(result.text).toContain('Qwen4,"fast, ""lossless"""');
+
+    expect(isDocumentFile({ name: 'paper.tex', type: '' })).toBe(true);
+    expect(isDocumentFile({ name: 'main.py', type: '' })).toBe(true);
+    expect(isDocumentFile({ name: 'kernel.cpp', type: '' })).toBe(true);
   });
 });
 

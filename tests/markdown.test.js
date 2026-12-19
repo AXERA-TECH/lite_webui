@@ -179,3 +179,79 @@ describe('renderMarkdown – literal escape sequences from backends', () => {
     expect(html).toContain('\\n');
   });
 });
+
+describe('renderMarkdown – paper math, currency, tables, and escape safety', () => {
+  it('never corrupts \\nabla, \\neq, \\theta, \\times, \\text, \\tau, \\to, \\tilde inside math or bare LaTeX', () => {
+    const html = renderMarkdown('公式：$\\nabla \\mathcal{L}(\\theta) = 0, a \\times b \\neq c, \\tau \\to \\tilde{x}, \\text{loss}$');
+    expect(html).not.toContain('katex-error');
+    const text = html.replace(/<[^>]+>/g, '');
+    expect(text).not.toMatch(/abla|heta|imes|ext\{|ilde/);
+    expect(text).toContain('∇');
+    expect(text).toContain('θ');
+    expect(text).toContain('×');
+    expect(text).toContain('loss');
+
+    const bare = renderMarkdown('See \\underline{\\text{compare this}}');
+    const bareText = bare.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ');
+    expect(bareText).toContain('compare this');
+    expect(bareText).not.toContain('extcompare');
+  });
+
+  it('preserves Windows paths without replacing \\n or \\t', () => {
+    const html = renderMarkdown('路径在 C:\\new\\test\\table.txt 里');
+    expect(html).toContain('C:\\new\\test\\table.txt');
+  });
+
+  it('preserves \\[...\\] and \\(...\\) inside inline code and fenced code blocks', () => {
+    const html = renderMarkdown('Regex: `\\[a-z\\]` and `\\(foo\\)`\n```bash\necho "\\(test\\)"\n```');
+    expect(html).toContain('<code>\\[a-z\\]</code>');
+    expect(html).toContain('<code>\\(foo\\)</code>');
+    expect(html).toContain('\\(test\\)');
+  });
+
+  it('handles \\\\[4pt] inside aligned $$...$$ followed by a later \\[...\\] equation', () => {
+    const input = '$$\n\\begin{aligned}\na &= 1 \\\\[4pt]\nb &= 2\n\\end{aligned}\n$$\n\nLater:\n\\[ c = 3 \\]';
+    const html = renderMarkdown(input);
+    expect(html).not.toContain('katex-error');
+    expect(isKatexRendered(html)).toBe(true);
+    expect(html.replace(/<[^>]+>/g, '')).toContain('c=3');
+  });
+
+  it('renders bare \\begin{equation}...\\end{equation} without parse errors', () => {
+    const html = renderMarkdown('\\begin{equation}\nE = mc^2\n\\end{equation}');
+    expect(html).not.toContain('katex-error');
+    expect(isKatexRendered(html)).toBe(true);
+  });
+
+  it('keeps Chinese prose outside KaTeX when a line contains a bare math fragment', () => {
+    const html = renderMarkdown('根据公式 \\alpha + \\beta = 1 可以推导结论');
+    expect(html).not.toContain('katex-error');
+    expect(html).toContain('根据公式 <span class="katex">');
+    expect(html).toContain('可以推导结论');
+    expect(html).not.toContain('cjk_fallback');
+  });
+
+  it('does not swallow currency ranges ($100 to $200) into KaTeX while preserving real math', () => {
+    const html = renderMarkdown('该显卡售价 $100 到 $200 之间，花费 $100 计算 $x + y$。');
+    expect(html).not.toContain('katex-error');
+    const text = html.replace(/<[^>]+>/g, '');
+    expect(text).toContain('$100 到 $200');
+    expect(text).toContain('$100 计算');
+    expect(isKatexRendered(html)).toBe(true);
+  });
+
+  it('preserves |x| and \\|x\\|_2 inside Markdown tables and wraps tables for horizontal scroll', () => {
+    const md = '| Name | Formula |\n|---|---|\n| Abs | $|x| + |y|$ |\n| Norm | $\\|x\\|_2$ |';
+    const html = renderMarkdown(md);
+    expect(html).toContain('table-scroll-wrapper');
+    expect(html).not.toContain('katex-error');
+    const text = html.replace(/<[^>]+>/g, '');
+    expect(text).toContain('∣x∣+∣y∣');
+    expect(text).toContain('∥x∥2');
+  });
+
+  it('does not flash katex-error on an unclosed streaming display math block', () => {
+    const html = renderMarkdown('推导中：\n$$\n\\begin{aligned}\nx &= 1 + 2');
+    expect(html).not.toContain('katex-error');
+  });
+});
