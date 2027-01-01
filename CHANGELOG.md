@@ -4,6 +4,24 @@ All notable changes to Lite WebUI are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2027-01-01
+
+### Added
+
+- **Multi-User Concurrency Lab (`单人对话 | 多用户并发`)**: Dedicated workspace to benchmark and demonstrate 1–16 concurrent streaming slots side by side in an adaptive live card grid (with full-answer modal viewer, per-slot TTFT / tok/s / token count / DFlash2 acceptance rate, and live 4-card Wall-Clock / Avg-per-User / TTFT P50·P95 / Progress HUD).
+- **True 16-Way Concurrent Multiplexed SSE Transport**: Automatic relay resolution (`?relay=` URL override → auto-derived ax-model-manager `/api/v1/concurrent-stream` → same-origin Vite `/lw-concurrent-stream` middleware → direct browser `fetch()` fallback) to bypass the browser HTTP/1.1 6-connection-per-origin limit, plus automatic `GET /slots` detection and URL deep-link support (`?mode=concurrent&parallel=16&relay=...`).
+- **5 Built-in 16-Slot Preset Packs & Prompt Editor**: `综合办公混合` (16 heterogeneous daily/business tasks), `DFlash2 极限峰值 (Maclaurin 16 路)`, `多 Agent 研发并发 (Coding & Tools)`, `共享长文档 RAG (Prefix Cache ~2.2K tok)`, and `单题广播 / 自定义导入` (JSON/TXT import + Prompt Library quick-fill).
+- **Ladder Scalability Sweep (`1→4→8→16`) & Report Export**: Automated stepped concurrency sweep with dual-axis SVG throughput/latency chart, summary comparison table, and JSON/CSV export, plus `清空 / 重置 / 刷新` toolbar controls and unlimited `Max Tokens` default (`不限`).
+
+### Changed
+
+- Removed `Temp` override from the multi-user concurrency toolbar so requests inherit the server's Greedy (`temperature=0`) fast path cleanly (matching single-chat behavior and preventing accidental `fused lm_head` / `topk_fast` degradation).
+
+### Fixed
+
+- Fixed 16-tile live Markdown + KaTeX rendering jank via time-budgeted round-robin `rAF` scheduling (`<= 10 ms/frame`), O(1) streaming tail preview windowing, CSS `contain: layout style paint` isolation, and batched scroll updates.
+- Fixed instantaneous peak throughput spikes by bucketing rolling throughput samples to `>= 100 ms` intervals with a `>= 500 ms` window guard.
+
 ## [1.3.4] - 2026-12-19
 
 ### Added

@@ -18,6 +18,7 @@ const KEYS = {
   ENDPOINTS: 'lw_endpoints',
   ACTIVE_ENDPOINT: 'lw_active_endpoint',
   PROMPTS: 'lw_prompts',
+  CONCURRENT_LAUNCH: 'lw_concurrent_launch',
 };
 
 const DEFAULT_SETTINGS = {
@@ -95,6 +96,21 @@ function normalizeDeviceMetricsUrl(value) {
   const raw = String(value || '').trim();
   if (!/^https?:\/\//i.test(raw)) return '';
   return raw.replace(/\/+$/, '');
+}
+
+export function normalizeRelayUrl(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  if (/^https?:\/\//i.test(raw)) return raw.replace(/\/+$/, '');
+  if (raw.startsWith('/') && !raw.startsWith('//')) return raw.replace(/\/+$/, '') || '/';
+  return '';
+}
+
+function normalizeParallelCount(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 1) return null;
+  return Math.min(16, Math.max(1, Math.round(num)));
 }
 
 function isCapabilityRecord(value) {
@@ -420,10 +436,79 @@ export const store = {
     }
   },
 
+  getConcurrentLaunchConfig() {
+    const saved = load(KEYS.CONCURRENT_LAUNCH, null);
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) {
+      return { mode: null, parallel: null, relayUrl: '' };
+    }
+    return {
+      mode: saved.mode === 'concurrent' || saved.mode === 'chat' ? saved.mode : null,
+      parallel: normalizeParallelCount(saved.parallel),
+      relayUrl: normalizeRelayUrl(saved.relayUrl),
+    };
+  },
+
+  saveConcurrentLaunchConfig(patch = {}) {
+    const prev = this.getConcurrentLaunchConfig();
+    const next = {
+      mode: patch.mode !== undefined
+        ? (patch.mode === 'concurrent' || patch.mode === 'chat' ? patch.mode : null)
+        : prev.mode,
+      parallel: patch.parallel !== undefined
+        ? normalizeParallelCount(patch.parallel)
+        : prev.parallel,
+      relayUrl: patch.relayUrl !== undefined
+        ? normalizeRelayUrl(patch.relayUrl)
+        : prev.relayUrl,
+    };
+    save(KEYS.CONCURRENT_LAUNCH, next);
+    return next;
+  },
+
+  getConcurrentRelayUrl() {
+    return this.getConcurrentLaunchConfig().relayUrl;
+  },
+
+  setConcurrentRelayUrl(relayUrl) {
+    return this.saveConcurrentLaunchConfig({ relayUrl }).relayUrl;
+  },
+
   applyLaunchParameters(params = new URLSearchParams(window.location.search)) {
-    const rawBaseUrl = params.get('api') || params.get('apiBaseUrl');
-    if (!rawBaseUrl) return null;
-    if (!/^https?:\/\//i.test(rawBaseUrl)) return null;
+    const rawMode = String(params.get('mode') || '').trim().toLowerCase();
+    const mode = rawMode === 'concurrent' || rawMode === 'chat' ? rawMode : null;
+    const parallel = normalizeParallelCount(params.get('parallel'));
+    const relayUrl = normalizeRelayUrl(params.get('relay'));
+
+    if (mode || parallel !== null || relayUrl) {
+      const patch = {};
+      if (mode) patch.mode = mode;
+      if (parallel !== null) patch.parallel = parallel;
+      if (relayUrl) patch.relayUrl = relayUrl;
+      this.saveConcurrentLaunchConfig(patch);
+    }
+
+    const rawBaseUrl = params.get('api') || params.get('apiBaseUrl') || params.get('endpoint');
+    const hasValidBaseUrl = Boolean(rawBaseUrl && /^https?:\/\//i.test(rawBaseUrl));
+
+    if (!hasValidBaseUrl) {
+      // Allow standalone ?metrics=... when launching concurrent mode without ?api=...
+      const rawMetricsOnly = params.get('metrics') || params.get('deviceMetrics');
+      if (rawMetricsOnly && /^https?:\/\//i.test(rawMetricsOnly)) {
+        const settings = this.getSettings();
+        settings.deviceMetricsUrl = rawMetricsOnly.replace(/\/+$/, '');
+        this.saveSettings(settings);
+      }
+      if (!mode && parallel === null && !relayUrl) return null;
+      return {
+        baseUrl: null,
+        modelId: params.get('model') || null,
+        endpointId: null,
+        contextTokens: NaN,
+        mode,
+        parallel,
+        relayUrl: relayUrl || null,
+      };
+    }
 
     const baseUrl = normalizeBaseUrl(rawBaseUrl);
     if (!baseUrl) return null;
@@ -465,7 +550,15 @@ export const store = {
       this.saveSettings(settings);
     }
 
-    return { baseUrl, modelId: modelId || null, endpointId, contextTokens };
+    return {
+      baseUrl,
+      modelId: modelId || null,
+      endpointId,
+      contextTokens,
+      mode,
+      parallel,
+      relayUrl: relayUrl || null,
+    };
   },
 
   /**

@@ -2,6 +2,7 @@ import { store } from '../store.js';
 import {
   streamCompletion,
   formatMessagesForApi,
+  fetchModelsWithCapabilities,
   transcribeAudio,
   generateImage,
   generateSpeech,
@@ -17,6 +18,7 @@ import { ModelPicker } from './model-picker.js';
 import { SettingsModal } from './settings-modal.js';
 import { HealthPanel } from './health-panel.js';
 import { StatusStrip } from './status-strip.js';
+import { ConcurrentBench } from './concurrent-bench.js';
 import { icon } from '../icons.js';
 
 const MAX_TTS_URLS = 50;
@@ -30,6 +32,27 @@ export class App {
     this.modelPicker = new ModelPicker();
     this.settingsModal = new SettingsModal();
     this.healthPanel = new HealthPanel();
+    this._mode = this._resolveInitialMode();
+    this.concurrentBench = new ConcurrentBench({
+      getModel: () => this.modelPicker.getModel(),
+      getApiConfig: () => this._getApiConfig(),
+      onRefreshModels: async () => {
+        const cfg = this._getApiConfig();
+        if (!cfg.baseUrl) return;
+        try {
+          const { models, capabilities } = await fetchModelsWithCapabilities(cfg.baseUrl, cfg.apiKey);
+          store.saveAvailableModels(cfg.baseUrl, models);
+          if (capabilities && Object.keys(capabilities).length) {
+            store.saveDetectedModelCapabilities(cfg.baseUrl, capabilities);
+          }
+          this.modelPicker.setModels(models);
+        } catch {}
+        await this._detectRuntimeContext();
+      },
+    });
+    this._chatWrapper = null;
+    this._inputBarEl = null;
+    this._concurrentWrapper = null;
     this._sidebarOpen = false;
     this._abortController = null;
     this._activeRequestConvId = null;
@@ -53,7 +76,87 @@ export class App {
     this.settingsModal.render(); // pre-render (portal pattern)
     this._updateContextInfo();
     this._detectRuntimeContext();
-    this.inputBar.focus();
+    if (this._mode === 'concurrent') {
+      this.concurrentBench.onActivate();
+    } else {
+      this.inputBar.focus();
+    }
+  }
+
+  _resolveInitialMode() {
+    try {
+      const fromUrl = String(new URLSearchParams(window.location.search).get('mode') || '').trim().toLowerCase();
+      if (fromUrl === 'concurrent' || fromUrl === 'chat') return fromUrl;
+    } catch {}
+    const launch = store.getConcurrentLaunchConfig();
+    return launch.mode === 'concurrent' ? 'concurrent' : 'chat';
+  }
+
+  getMode() {
+    return this._mode;
+  }
+
+  setMode(mode) {
+    const next = mode === 'concurrent' ? 'concurrent' : 'chat';
+    if (next === this._mode) return;
+
+    if (this._mode === 'chat') {
+      this._abortActiveRequest();
+    } else if (this._mode === 'concurrent') {
+      this.concurrentBench.stop();
+    }
+
+    this._mode = next;
+    this._applyModeLayout({ activate: next === 'concurrent' });
+    if (next === 'chat') {
+      this.inputBar.focus();
+    }
+  }
+
+  _applyModeLayout({ activate = false } = {}) {
+    const isConcurrent = this._mode === 'concurrent';
+    const chatBtn = this.root?.querySelector('#mode-btn-chat');
+    const concBtn = this.root?.querySelector('#mode-btn-concurrent');
+
+    const applyTabStyle = (btn, active) => {
+      if (!btn) return;
+      btn.setAttribute('aria-selected', String(active));
+      btn.classList.toggle('bg-[var(--c-card)]', active);
+      btn.classList.toggle('text-[var(--c-tx)]', active);
+      btn.classList.toggle('shadow-sm', active);
+      btn.classList.toggle('text-[var(--c-tx3)]', !active);
+      btn.classList.toggle('hover:text-[var(--c-tx2)]', !active);
+    };
+    applyTabStyle(chatBtn, !isConcurrent);
+    applyTabStyle(concBtn, isConcurrent);
+
+    const sidebar = this.root?.querySelector('#sidebar');
+    const mobileMenuBtn = this.root?.querySelector('#mobile-menu-btn');
+
+    if (isConcurrent) {
+      sidebar?.classList.add('hidden');
+      mobileMenuBtn?.classList.add('hidden');
+      this._mobileOverlay?.classList.add('hidden');
+      this._chatWrapper?.classList.add('hidden');
+      this._inputBarEl?.classList.add('hidden');
+      if (this._concurrentWrapper) {
+        this._concurrentWrapper.classList.remove('hidden');
+        this._concurrentWrapper.classList.add('flex', 'flex-col');
+      }
+      if (activate) {
+        this.concurrentBench.onActivate();
+      }
+    } else {
+      sidebar?.classList.remove('hidden');
+      mobileMenuBtn?.classList.remove('hidden');
+      this._chatWrapper?.classList.remove('hidden');
+      this._inputBarEl?.classList.remove('hidden');
+      if (this._concurrentWrapper) {
+        this._concurrentWrapper.classList.add('hidden');
+        this._concurrentWrapper.classList.remove('flex', 'flex-col');
+      }
+      this._syncSidebarLayout();
+    }
   }
 
   /**
@@ -202,11 +305,23 @@ export class App {
     const header = document.createElement('header');
     header.className = 'flex items-center justify-between px-4 py-2.5 border-b border-[var(--c-top-bd)] bg-[var(--c-top)] flex-shrink-0 gap-3';
     header.innerHTML = `
-      <div class="flex items-center gap-3">
+      <div class="flex items-center gap-3 min-w-0">
         <button id="mobile-menu-btn" class="md:hidden p-1.5 rounded text-[var(--c-tx3)] hover:text-[var(--c-tx)] transition-colors" aria-label="Toggle sidebar">
           ${icon('menu')}
         </button>
         <div id="model-picker-mount"></div>
+        <div id="mode-switch" class="inline-flex items-center p-0.5 rounded-xl bg-[var(--c-top-el)] border border-[var(--c-top-bd)] shrink-0" role="tablist" aria-label="工作模式">
+          <button type="button" id="mode-btn-chat" data-mode="chat" role="tab" aria-selected="true"
+            class="px-2.5 py-1 rounded-lg text-[12px] font-medium transition-all flex items-center gap-1.5 whitespace-nowrap">
+            ${icon('messageSquare', 'w-3.5 h-3.5')}
+            <span>单人对话</span>
+          </button>
+          <button type="button" id="mode-btn-concurrent" data-mode="concurrent" role="tab" aria-selected="false"
+            class="px-2.5 py-1 rounded-lg text-[12px] font-medium transition-all flex items-center gap-1.5 whitespace-nowrap">
+            ${icon('layers', 'w-3.5 h-3.5')}
+            <span>多用户并发</span>
+          </button>
+        </div>
       </div>
       <div class="flex items-center gap-2">
         <div id="health-panel-mount"></div>
@@ -230,17 +345,37 @@ export class App {
 
     // Chat area
     const chatWrapper = document.createElement('div');
+    chatWrapper.id = 'chat-pane-wrapper';
     chatWrapper.className = 'flex-1 min-h-0 overflow-hidden';
     chatWrapper.appendChild(this.chat.render());
+    this._chatWrapper = chatWrapper;
     main.appendChild(chatWrapper);
 
     // Input bar
-    main.appendChild(this.inputBar.render());
+    this._inputBarEl = this.inputBar.render();
+    main.appendChild(this._inputBarEl);
+
+    // Multi-user concurrency benchmark area (full-width when active)
+    const concurrentWrapper = document.createElement('div');
+    concurrentWrapper.id = 'concurrent-bench-mount';
+    concurrentWrapper.className = 'flex-1 min-h-0 overflow-hidden hidden';
+    concurrentWrapper.appendChild(this.concurrentBench.render());
+    this._concurrentWrapper = concurrentWrapper;
+    main.appendChild(concurrentWrapper);
 
     this.root.appendChild(main);
+    this._applyModeLayout({ activate: false });
   }
 
   _bindEvents() {
+    // Mode switch (Single Chat <-> Multi-User Concurrency Benchmark)
+    this.root.querySelector('#mode-btn-chat')?.addEventListener('click', () => {
+      this.setMode('chat');
+    });
+    this.root.querySelector('#mode-btn-concurrent')?.addEventListener('click', () => {
+      this.setMode('concurrent');
+    });
+
     // Settings button
     this.root.querySelector('#settings-btn').addEventListener('click', () => {
       this.settingsModal.toggle();
@@ -261,6 +396,7 @@ export class App {
     });
 
     window.addEventListener('beforeunload', () => {
+      this.concurrentBench.stop();
       this._revokeAllTtsUrls();
     });
 
@@ -351,15 +487,18 @@ export class App {
       } else {
         this._updateContextInfo();
       }
+      this.concurrentBench.syncContext();
     });
 
     document.addEventListener('settings:changed', () => {
       this._syncSelectedModel();
       this._detectRuntimeContext();
+      this.concurrentBench.syncContext();
     });
 
     document.addEventListener('models:changed', () => {
       this._syncSelectedModel();
+      this.concurrentBench.syncContext();
     });
   }
 
@@ -1479,6 +1618,12 @@ export class App {
   _syncSidebarLayout() {
     const sidebar = this.root.querySelector('#sidebar');
     if (!sidebar) return;
+
+    if (this._mode === 'concurrent') {
+      sidebar.classList.add('hidden');
+      this._mobileOverlay?.classList.add('hidden');
+      return;
+    }
 
     if (this._isDesktopLayout()) {
       sidebar.classList.remove('-translate-x-full', 'translate-x-0', 'fixed', 'inset-y-0', 'left-0', 'z-30');

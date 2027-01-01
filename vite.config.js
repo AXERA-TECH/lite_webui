@@ -4,6 +4,7 @@ import https from 'node:https';
 import { cpSync, existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createConcurrentStreamMiddleware } from './src/concurrent-relay-middleware.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
@@ -128,8 +129,21 @@ const lwProxyPlugin = {
   },
 };
 
+/**
+ * Multi-user concurrent SSE relay middleware available in BOTH `vite dev` and `vite preview`.
+ */
+const lwConcurrentStreamPlugin = {
+  name: 'lw-concurrent-stream',
+  configureServer(server) {
+    server.middlewares.use('/lw-concurrent-stream', createConcurrentStreamMiddleware());
+  },
+  configurePreviewServer(server) {
+    server.middlewares.use('/lw-concurrent-stream', createConcurrentStreamMiddleware());
+  },
+};
+
 export default defineConfig({
-  plugins: [lwProxyPlugin, pdfjsAssetsPlugin],
+  plugins: [lwProxyPlugin, lwConcurrentStreamPlugin, pdfjsAssetsPlugin],
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
   },

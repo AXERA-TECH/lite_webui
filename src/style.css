@@ -583,3 +583,51 @@ textarea {
   line-height: var(--code-lh);
   font-family: var(--code-font);
 }
+
+/* Compact Markdown + KaTeX typography inside multi-user concurrent grid tiles */
+.cb-tile {
+  contain: layout style;
+}
+.cb-tile-content {
+  contain: layout style paint;
+}
+.cb-tile-md {
+  font-size: 12px;
+  line-height: 1.55;
+}
+.cb-tile-md > :first-child { margin-top: 0; }
+.cb-tile-md > :last-child  { margin-bottom: 0; }
+.cb-tile-md p              { margin: 0.35em 0; }
+.cb-tile-md h1             { font-size: 13.5px; margin: 0.55em 0 0.25em; font-weight: 700; }
+.cb-tile-md h2             { font-size: 13px; margin: 0.5em 0 0.2em; font-weight: 650; }
+.cb-tile-md h3,
+.cb-tile-md h4             { font-size: 12.5px; margin: 0.45em 0 0.2em; font-weight: 600; }
+.cb-tile-md ul,
+.cb-tile-md ol             { padding-left: 1.25em; margin: 0.3em 0; }
+.cb-tile-md li             { margin: 0.12em 0; }
+.cb-tile-md hr             { margin: 0.5em 0; }
+.cb-tile-md pre {
+  margin: 0.4em 0;
+  padding: 6px 8px;
+  font-size: 11px;
+  line-height: 1.45;
+  border-radius: 6px;
+  overflow-x: auto;
+}
+.cb-tile-md .code-block-wrapper { margin: 0.4em 0; }
+.cb-tile-md .code-block-header  { padding: 3px 8px; font-size: 10px; }
+.cb-tile-md .katex-display {
+  margin: 0.4em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 0;
+}
+.cb-tile-md .katex { font-size: 1.0em; }
+.cb-tile-md table {
+  font-size: 11px;
+  margin: 0.4em 0;
+  display: block;
+  overflow-x: auto;
+}
+.cb-tile-md th,
+.cb-tile-md td { padding: 3px 6px; }
