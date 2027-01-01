@@ -4,6 +4,16 @@ All notable changes to Lite WebUI are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.1] - 2027-01-01
+
+### Changed
+
+- **Server-Backed Decode Aggregate Throughput (`∑ per-slot tg`)**: Multi-user concurrency HUD and Ladder Sweep chart now display server-backed decode aggregate throughput (`avgPerUserTps × slots`) as the primary headline metric so throughput stays immune to TTFT, browser UI jank, and network jitter, while keeping end-to-end effective throughput (`wallAggTps`, including TTFT & tail) visible alongside it in the HUD subtitle, ladder summary table, and JSON/CSV exports.
+
+### Fixed
+
+- Unconditionally prefer relay server-measured `serverWallElapsedMs` / `serverElapsedMs` when positive so browser main-thread delays can never inflate end-to-end wall-clock measurements.
+
 ## [1.4.0] - 2027-01-01
 
 ### Added

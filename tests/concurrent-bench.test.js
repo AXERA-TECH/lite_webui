@@ -370,6 +370,8 @@ describe('concurrent-api – multiplexed SSE relay, direct fallback, metrics & a
     expect(result.summary.totalTokens).toBe(50);
     expect(result.summary.wallElapsedMs).toBe(1000);
     expect(result.summary.wallAggTps).toBeCloseTo(50, 2);
+    // Server-backed Decode Agg TPS = sum(per-slot tg) = 40 + 50 = 90.0 (= avg 45.0 * 2)
+    expect(result.summary.decodeAggTps).toBeCloseTo(90, 2);
     // Avg per-user TPS = (40 + 50) / 2 = 45.0
     expect(result.summary.avgPerUserTps).toBeCloseTo(45, 2);
     // DFlash2 acc% = (80 + 70) / 2 = 75.0%
@@ -985,5 +987,25 @@ describe('ConcurrentBench UI component', () => {
     }, 3000);
     expect(validAgg.instantAggTps).toBeCloseTo(800, 1);
     expect(validAgg.peakInstantAggTps).toBeCloseTo(800, 1);
+  });
+
+  it('computes server-backed decodeAggTps and prefers serverWallElapsedMs even when client UI stalls', () => {
+    const slots = [
+      { status: 'done', completionTokens: 1000, serverDecodeTps: 52.5, startedAtMs: 0, endedAtMs: 25000, serverElapsedMs: 20000 },
+      { status: 'done', completionTokens: 1000, serverDecodeTps: 52.5, startedAtMs: 0, endedAtMs: 25000, serverElapsedMs: 20000 },
+      { status: 'done', completionTokens: 1000, serverDecodeTps: 52.5, startedAtMs: 0, endedAtMs: 25000, serverElapsedMs: 20000 },
+      { status: 'done', completionTokens: 1000, serverDecodeTps: 52.5, startedAtMs: 0, endedAtMs: 25000, serverElapsedMs: 20000 },
+    ];
+    // Client clock took 28000ms (e.g. 8s browser stall), server took 20000ms
+    const agg = computeAggregateMetrics(slots, {
+      startedAtMs: 0,
+      endedAtMs: 28000,
+      serverWallElapsedMs: 20000,
+      tokenSamples: [],
+    }, 28000);
+    expect(agg.decodeAggTps).toBeCloseTo(210.0, 2); // 52.5 * 4
+    expect(agg.avgPerUserTps).toBeCloseTo(52.5, 2);
+    expect(agg.wallElapsedMs).toBe(20000); // trusts serverWallElapsedMs over stalled client 28000ms
+    expect(agg.wallAggTps).toBeCloseTo(200.0, 2); // 4000 / 20s
   });
 });

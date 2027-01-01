@@ -450,7 +450,7 @@ export function computeSlotMetrics(slot, nowMs = defaultNowMs()) {
   const clientElapsedMs = slot.startedAtMs != null
     ? Math.max(0, (slot.endedAtMs ?? nowMs) - slot.startedAtMs)
     : 0;
-  const elapsedMs = slot.serverElapsedMs != null && slot.serverElapsedMs > clientElapsedMs
+  const elapsedMs = slot.serverElapsedMs != null && slot.serverElapsedMs > 0
     ? slot.serverElapsedMs
     : clientElapsedMs;
 
@@ -518,7 +518,7 @@ export function computeAggregateMetrics(slots = [], runMeta = {}, nowMs = defaul
 
   const clientWallMs = startedAtMs != null ? Math.max(0, (endedAtMs ?? nowMs) - startedAtMs) : 0;
   const serverWallMs = toFinite(runMeta.serverWallElapsedMs);
-  const wallElapsedMs = (endedAtMs != null && serverWallMs != null && serverWallMs > clientWallMs)
+  const wallElapsedMs = (endedAtMs != null && serverWallMs != null && serverWallMs > 0)
     ? serverWallMs
     : clientWallMs;
 
@@ -545,8 +545,14 @@ export function computeAggregateMetrics(slots = [], runMeta = {}, nowMs = defaul
     }
   }
 
+  // Server-backed concurrent decode aggregate TPS = sum of per-slot decode TPS (= avgPerUserTps * active/done slots).
+  // Immune to browser UI jank, network latency, and prefill/TTFT overhead.
+  const decodeAggTps = tgValues.length > 0
+    ? tgValues.reduce((sum, v) => sum + v, 0)
+    : 0;
+
   const avgPerUserTps = tgValues.length > 0
-    ? tgValues.reduce((sum, v) => sum + v, 0) / tgValues.length
+    ? decodeAggTps / tgValues.length
     : 0;
 
   const ttftP50Ms = percentile(ttftValues, 50);
@@ -561,6 +567,7 @@ export function computeAggregateMetrics(slots = [], runMeta = {}, nowMs = defaul
   return {
     wallElapsedMs,
     totalTokens,
+    decodeAggTps,
     wallAggTps,
     instantAggTps,
     peakInstantAggTps,
@@ -1182,6 +1189,7 @@ export function buildReportJson({
       transport: run.transport ? { mode: run.transport.mode, source: run.transport.source, url: run.transport.url } : null,
       aborted: Boolean(run.aborted),
       summary: {
+        decode_agg_tps: roundNum(summary.decodeAggTps, 2),
         wall_agg_tps: roundNum(summary.wallAggTps, 2),
         peak_instant_agg_tps: roundNum(summary.peakInstantAggTps, 2),
         avg_per_user_tps: roundNum(summary.avgPerUserTps, 2),
@@ -1247,7 +1255,7 @@ export function buildReportCsv(reportParams = {}) {
 
   if (json.ladder_runs.length > 0) {
     lines.push([
-      'section', 'concurrency', 'wall_agg_tps', 'avg_per_user_tps',
+      'section', 'concurrency', 'decode_agg_tps', 'wall_agg_tps', 'avg_per_user_tps',
       'ttft_p50_ms', 'ttft_p95_ms', 'total_tokens', 'wall_elapsed_ms',
       'done', 'error', 'avg_draft_accept_pct', 'transport',
     ].map(csvCell).join(','));
@@ -1256,6 +1264,7 @@ export function buildReportCsv(reportParams = {}) {
       lines.push([
         'ladder_summary',
         run.concurrency,
+        run.summary.decode_agg_tps,
         run.summary.wall_agg_tps,
         run.summary.avg_per_user_tps,
         run.summary.ttft_p50_ms,

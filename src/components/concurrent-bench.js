@@ -473,17 +473,17 @@ export class ConcurrentBench {
       <!-- Live Hero Metrics HUD -->
       <div class="px-4 pt-3 pb-2 flex-shrink-0">
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5" id="cb-hud">
-          <!-- Hero 1: Wall-Clock Effective Agg TPS -->
+          <!-- Hero 1: Server-Backed Concurrent Decode Aggregate TPS -->
           <div class="rounded-xl border border-[var(--c-bd)] bg-[var(--c-card)] px-3.5 py-2.5 flex flex-col justify-between">
             <div class="flex items-center justify-between gap-2">
-              <span class="text-[11px] font-medium text-[var(--c-tx3)]">聚合总吞吐 (Wall-Clock)</span>
+              <span class="text-[11px] font-medium text-[var(--c-tx3)]">聚合总吞吐 (Decode 均速×路数)</span>
               <span class="text-blue-500">${icon('zap', 'w-3.5 h-3.5')}</span>
             </div>
             <div class="mt-1 flex items-baseline gap-1.5">
               <span id="cb-hud-agg-tps" class="text-2xl font-bold font-mono tracking-tight text-[var(--c-tx)] tabular-nums">—</span>
               <span class="text-[11px] font-mono text-[var(--c-tx3)]">tok/s</span>
             </div>
-            <div id="cb-hud-instant-tps" class="mt-0.5 text-[11px] font-mono text-[var(--c-tx3)] truncate">实时瞬时: —</div>
+            <div id="cb-hud-instant-tps" class="mt-0.5 text-[11px] font-mono text-[var(--c-tx3)] truncate">端到端有效: — · 实时瞬时: —</div>
           </div>
 
           <!-- Hero 2: Avg Per-User TPS -->
@@ -1319,11 +1319,15 @@ export class ConcurrentBench {
     const pillsEl = this.el.querySelector('#cb-hud-status-pills');
     const totalsEl = this.el.querySelector('#cb-hud-totals');
 
-    if (aggEl) aggEl.textContent = agg.wallAggTps > 0 ? formatTpsNum(agg.wallAggTps) : '—';
+    const heroAggTps = agg.decodeAggTps > 0 ? agg.decodeAggTps : agg.wallAggTps;
+    if (aggEl) aggEl.textContent = heroAggTps > 0 ? formatTpsNum(heroAggTps) : '—';
     if (instEl) {
+      const e2eText = agg.wallAggTps > 0 ? `${formatTpsNum(agg.wallAggTps)} t/s` : '—';
       const label = this._running ? '实时瞬时' : '峰值瞬时';
       const val = this._running ? agg.instantAggTps : agg.peakInstantAggTps;
-      instEl.textContent = `${label}: ${val > 0 ? `${formatTpsNum(val)} tok/s` : '—'}`;
+      const instText = val > 0 ? `${formatTpsNum(val)} t/s` : '—';
+      const e2eLabel = this._running ? '端到端有效' : '端到端(含TTFT)';
+      instEl.textContent = `${e2eLabel}: ${e2eText} · ${label}: ${instText}`;
     }
 
     if (avgEl) avgEl.textContent = agg.avgPerUserTps > 0 ? formatTpsNum(agg.avgPerUserTps) : '—';
@@ -1567,7 +1571,8 @@ export class ConcurrentBench {
       return `
         <tr class="border-t border-[var(--c-bd)] hover:bg-[var(--c-ho)]">
           <td class="px-3 py-1.5 font-mono font-semibold text-[var(--c-tx)]">${r.concurrency} 路</td>
-          <td class="px-3 py-1.5 font-mono font-semibold text-blue-600 dark:text-blue-400">${formatTpsNum(s.wallAggTps)}</td>
+          <td class="px-3 py-1.5 font-mono font-semibold text-blue-600 dark:text-blue-400">${formatTpsNum(s.decodeAggTps || s.wallAggTps)}</td>
+          <td class="px-3 py-1.5 font-mono text-[var(--c-tx2)]">${formatTpsNum(s.wallAggTps)}</td>
           <td class="px-3 py-1.5 font-mono text-emerald-600 dark:text-emerald-400">${formatTpsNum(s.avgPerUserTps)}</td>
           <td class="px-3 py-1.5 font-mono text-[var(--c-tx2)]">${formatMs(s.ttftP50Ms)}</td>
           <td class="px-3 py-1.5 font-mono text-[var(--c-tx2)]">${formatMs(s.ttftP95Ms)}</td>
@@ -1600,7 +1605,8 @@ export class ConcurrentBench {
               <thead>
                 <tr class="text-[10.5px] text-[var(--c-tx3)] bg-[var(--c-bg)]">
                   <th class="px-3 py-1.5 font-medium">并发</th>
-                  <th class="px-3 py-1.5 font-medium">聚合吞吐 (t/s)</th>
+                  <th class="px-3 py-1.5 font-medium">聚合解码 (t/s)</th>
+                  <th class="px-3 py-1.5 font-medium">端到端 (t/s)</th>
                   <th class="px-3 py-1.5 font-medium">单路均速 (t/s)</th>
                   <th class="px-3 py-1.5 font-medium">TTFT P50</th>
                   <th class="px-3 py-1.5 font-medium">TTFT P95</th>
@@ -1634,7 +1640,8 @@ export class ConcurrentBench {
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
 
-    const maxAgg = Math.max(10, ...runs.map((r) => r.summary?.wallAggTps || 0)) * 1.18;
+    const getAgg = (r) => r.summary?.decodeAggTps || r.summary?.wallAggTps || 0;
+    const maxAgg = Math.max(10, ...runs.map(getAgg)) * 1.18;
     const maxPer = Math.max(5, ...runs.map((r) => r.summary?.avgPerUserTps || 0)) * 1.25;
 
     const stepW = plotW / Math.max(1, runs.length);
@@ -1662,7 +1669,7 @@ export class ConcurrentBench {
 
     runs.forEach((run, idx) => {
       const cx = padL + stepW * (idx + 0.5);
-      const agg = run.summary?.wallAggTps || 0;
+      const agg = getAgg(run);
       const per = run.summary?.avgPerUserTps || 0;
       const p50 = run.summary?.ttftP50Ms;
 
@@ -1702,7 +1709,7 @@ export class ConcurrentBench {
         <!-- Legend -->
         <g font-size="9.5" fill="var(--c-tx3)">
           <rect x="${padL}" y="6" width="9" height="9" rx="2" fill="#3b82f6" />
-          <text x="${padL + 13}" y="14">聚合吞吐 (tok/s)</text>
+          <text x="${padL + 13}" y="14">聚合解码 (tok/s)</text>
           <circle cx="${padL + 114}" cy="10.5" r="3.5" fill="#10b981" />
           <text x="${padL + 122}" y="14">单路均速 (tok/s)</text>
           <text x="${W - padR}" y="14" text-anchor="end">底注: TTFT P50</text>
